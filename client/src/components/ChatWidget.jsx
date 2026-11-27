@@ -5,9 +5,9 @@ import { CloseIcon, SendIcon, SparkIcon, TrashIcon } from "./Icons";
 // The assistant: a round button at the bottom right that opens a chat panel, on every portal.
 // Answers come from the server, limited to what this person may see (a JC only their Jamaats).
 const EXAMPLES = {
-  jc: ["Which of my Jamaats have not submitted the form?", "Which Jamaats have Injection completed?", "How many are pending for Tibb?", "Show the answers of one of my Jamaats"],
-  saheb: ["Which Jamiats have filled Tibb?", "Which Jamiats have Injection done?", "How many Jamaats submitted the form this month?", "Show the comments on Tibb"],
-  superadmin: ["Who is the JC of Dhar?", "Which Jamiats have Injection done?", "How many Jamaats are in Barwani?", "List all JCs"],
+  jc: ["Which of my Jamaats have not submitted the form?", "Which Jamaats have Injection completed?", "Which of my Jamaats have not filled the latest form?", "How do I fill a form on behalf of a Jamaat?"],
+  saheb: ["Which Jamiats have filled Tibb?", "How many Jamaats submitted the form this month?", "Which Jamaats have not filled the latest form?", "How do I send a reminder?"],
+  superadmin: ["Who is the JC of Dhar?", "Which forms are open?", "Jamaats without a Jamaat Coordinator", "How do I add many users from Excel?"],
 };
 const STORE = (id) => `chat:${id}`;
 const load = (id) => { try { return JSON.parse(sessionStorage.getItem(STORE(id)) || "[]"); } catch { return []; } };

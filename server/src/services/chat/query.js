@@ -10,6 +10,7 @@
 //   metrics  Saheb + Super Admin
 //   stats    everyone (a JC: only their Jamiats)
 //   data     the Data tab's Excel rows: JC (their rows) + Super Admin
+//   forms, form_status, coordinators, reports, formats, emails: see more.js
 const User = require("../../models/User");
 const Jamiat = require("../../models/Jamiat");
 const Jamaat = require("../../models/Jamaat");
@@ -19,8 +20,9 @@ const StatImage = require("../../models/StatImage");
 const { DataRow, getConfig } = require("../../models/DataSheet");
 const { notDeleted } = require("../../lib/softDelete");
 const { monthLabel } = require("../../lib/month");
+const { MORE, loadMore } = require("./more");
 
-const ROLE_TEXT = { jc: "JC", saheb: "Saheb", superadmin: "Super Admin" };
+const ROLE_TEXT = { jc: "JC", saheb: "Saheb", superadmin: "Super Admin", jamaat_coordinator: "Jamaat Coordinator", media: "Media" };
 const SAHEB_UP = ["saheb", "superadmin"];
 const ADMIN = ["superadmin"];
 const ALL = ["jc", "saheb", "superadmin"];
@@ -57,11 +59,11 @@ const DATASETS = {
   },
   users: {
     label: "Users", one: "user", roles: ADMIN,
-    about: "everyone who can sign in (JCs, Sahebs, Super Admins)",
+    about: "everyone who can sign in (roles: JC, Saheb, Super Admin, Jamaat Coordinator, Media), form testers",
     defaults: ["name", "email", "role"],
     fields: {
       name: { label: "Name", type: "text" }, email: { label: "Gmail", type: "text" }, role: { label: "Role", type: "text" },
-      active: { label: "Active", type: "bool" }, jamiats: { label: "Jamiats", type: "list" }, jamiat_count: { label: "Jamiats assigned", type: "number" },
+      active: { label: "Active", type: "bool" }, tester: { label: "Form tester", type: "bool" }, coordinator_of: { label: "Coordinator of (Jamaat)", type: "text" }, jamiats: { label: "Jamiats", type: "list" }, jamiat_count: { label: "Jamiats assigned", type: "number" },
       jamaats: { label: "Jamaats", type: "list" }, jamaat_count: { label: "Jamaats assigned", type: "number" },
       last_login: { label: "Last sign-in", type: "date" }, added: { label: "Added on", type: "date" },
     },
@@ -72,6 +74,7 @@ const DATASETS = {
     defaults: ["name", "jamaat_count"],
     fields: {
       name: { label: "Jamiat", type: "text" },
+      arabic_name: { label: "Arabic name", type: "text" },
       jamaat_count: { label: "Jamaats", type: "number" },
       houses: { label: "Total houses", type: "number" },
       children: { label: "Total children", type: "number" },
@@ -85,7 +88,7 @@ const DATASETS = {
   },
   jamaats: {
     label: "Jamaats", one: "Jamaat", roles: ALL,
-    about: "Jamaats (local places): Jamiat, Mauze Type, house count, children, JCs assigned, and whether the month's form was submitted",
+    about: "Jamaats (local places): Jamiat, Arabic name, Mauze Type, house count, children, country / time zone, JCs assigned, Jamaat Coordinator, and whether the month's JC form was submitted",
     defaults: ["name", "jamiat"],
     fields: {
       name: { label: "Jamaat", type: "text" },
@@ -95,6 +98,10 @@ const DATASETS = {
       children: { label: "Children", type: "number" },
       jcs: { label: "JCs", type: "list", roles: SAHEB_UP },
       jc_count: { label: "JCs assigned", type: "number", roles: SAHEB_UP },
+      coordinator: { label: "Jamaat Coordinator", type: "text" },
+      arabic_name: { label: "Arabic name", type: "text" },
+      country: { label: "Country", type: "text" },
+      time_zone: { label: "Time zone", type: "text" },
       submitted: { label: "Form submitted", type: "bool" },
       last_saved: { label: "Form last saved", type: "date" },
       remarks: { label: "Remarks", type: "text" },
@@ -128,6 +135,7 @@ const DATASETS = {
     defaults: null, // the sheet's own columns
     fields: null,   // built from the uploaded sheet
   },
+  ...MORE,
 };
 
 /** The datasets (and fields) this role may ask about; `data` gets the sheet's columns. */
@@ -179,7 +187,7 @@ async function loadRows(dataset, schema, scope, user) {
   if (dataset === "jcs" || dataset === "users") {
     const filter = { ...notDeleted(), ...(dataset === "jcs" ? { role: "jc" } : {}), ...(role === "saheb" ? { isActive: true } : {}) };
     const [people, jts, jms, metrics, ratings] = await Promise.all([
-      User.find(filter).select("name email username role isActive jamiats jamaats lastLoginAt createdAt").lean(),
+      User.find(filter).select("name email username role isActive isTester jamiats jamaats jamaat lastLoginAt createdAt").lean(),
       Jamiat.find(notDeleted()).select("name").lean(),
       Jamaat.find(notDeleted()).select("name").lean(),
       JcMetric.find({}).sort({ createdAt: 1 }).select("user text").lean(),
@@ -201,6 +209,8 @@ async function loadRows(dataset, schema, scope, user) {
         email: u.email || u.username || "",
         role: ROLE_TEXT[u.role] || u.role,
         active: u.isActive !== false,
+        tester: !!u.isTester,
+        coordinator_of: u.role === "jamaat_coordinator" && u.jamaat ? jm.get(String(u.jamaat)) || "" : "",
         jamiats: jc ? names(jtIds, jt) : [],
         jamiat_count: jc ? names(jtIds, jt).length : 0,
         jamaats: jc ? names((u.jamaats || []).map(String), jm) : [],
@@ -222,18 +232,30 @@ async function loadRows(dataset, schema, scope, user) {
     const jcs = SAHEB_UP.includes(role) ? await User.find({ role: "jc", isActive: true, ...notDeleted() }).select("name email jamiats jamaats").lean() : [];
     const jcName = (u) => u.name || (role === "superadmin" ? u.email : "JC (no name set)");
     if (dataset === "jamaats") {
+      const [extra, coords] = await Promise.all([
+        Jamaat.find({ _id: { $in: scope.jamaats.map((x) => x._id) } }).select("nameAr country timeZone").lean(),
+        User.find({ role: "jamaat_coordinator", jamaat: { $in: scope.jamaats.map((x) => x._id) }, ...notDeleted(), ...(role === "saheb" ? { isActive: true } : {}) }).select("name email jamaat").lean(),
+      ]);
+      const ex = new Map(extra.map((x) => [String(x._id), x]));
+      const co = new Map(coords.map((c) => [String(c.jamaat), c.name || (role === "saheb" ? "(no name set)" : c.email)]));
       return scope.jamaats.map((x) => {
+        const more = ex.get(x.id) || {};
         const e = scope.entryOf.get(x.id);
         const who = jcs.filter((u) => (u.jamaats || []).map(String).includes(x.id) && (u.jamiats || []).map(String).includes(x.jamiatId));
         return {
           name: x.name, jamiat: x.jamiat, mauze_type: x.mauzeType || "", houses: x.houseCount, children: x.children == null ? null : x.children,
           jcs: who.map(jcName).sort(), jc_count: who.length,
+          coordinator: co.get(x.id) || "", arabic_name: more.nameAr || "", country: more.country || "", time_zone: more.timeZone || "",
           submitted: !!e, last_saved: e ? day(e.updatedAt) : null, remarks: (e && e.remarks) || "",
           _jamiatId: x.jamiatId, _id: x.id,
         };
       });
     }
-    const imgs = await StatImage.find({ jamiat: { $in: [...myJamiats] } }).select("jamiat createdAt").sort({ createdAt: -1 }).lean();
+    const [imgs, jtAr] = await Promise.all([
+      StatImage.find({ jamiat: { $in: [...myJamiats] } }).select("jamiat createdAt").sort({ createdAt: -1 }).lean(),
+      Jamiat.find({ _id: { $in: [...myJamiats] } }).select("nameAr").lean(),
+    ]);
+    const arOf = new Map(jtAr.map((j) => [String(j._id), j.nameAr || ""]));
     return scope.jamiats.map((j) => {
       const id = String(j._id);
       const pool = scope.jamaats.filter((x) => x.jamiatId === id);
@@ -242,7 +264,7 @@ async function loadRows(dataset, schema, scope, user) {
       const who = jcs.filter((u) => (u.jamiats || []).map(String).includes(id));
       const mine = imgs.filter((s) => String(s.jamiat) === id);
       return {
-        name: j.name, jamaat_count: pool.length, houses: sum("houseCount"), children: sum("children"),
+        name: j.name, arabic_name: arOf.get(id) || "", jamaat_count: pool.length, houses: sum("houseCount"), children: sum("children"),
         jcs: who.map(jcName).sort(), jc_count: who.length,
         submitted: done, not_submitted: pool.length - done,
         stats_image: mine.length ? day(mine[0].createdAt) : null, stats_count: mine.length,
@@ -292,7 +314,7 @@ async function loadRows(dataset, schema, scope, user) {
       return o;
     });
   }
-  return [];
+  return (await loadMore(dataset, scope, user)) || [];
 }
 
 // ---------- conditions ----------
@@ -440,7 +462,7 @@ async function runQuery(q, scope, user) {
   const full = DATASETS[dsKey].fields || ds.fields; // hidden fields keep their name (and get "only shown to …")
   const alias = (f) => {
     if (!f || known[f] || full[f]) return f;
-    const a = { gmail: "email", mail: "email", stars: "rating", star: "rating", ratings: "rating", jamiat: "jamiats", jamaat: "jamaats", metric: "metrics", houses_count: "houses", house_count: "houses", mauze: "mauze_type" }[f];
+    const a = { gmail: "email", mail: "email", stars: "rating", star: "rating", ratings: "rating", jamiat: "jamiats", jamaat: "jamaats", metric: "metrics", houses_count: "houses", house_count: "houses", mauze: "mauze_type", coordinators: "coordinator", jamaat_coordinator: "coordinator", arabic: "arabic_name", timezone: "time_zone", title: "name", form_name: "form" }[f];
     if (a && known[a]) return a;
     if ((f === dsKey || f === ds.one.toLowerCase() || ["names", "jc", "jcs", "who", "person", "user", "users"].includes(f)) && known.name) return "name";
     if (known[`${f}s`]) return `${f}s`;
@@ -452,7 +474,8 @@ async function runQuery(q, scope, user) {
   // A place name in the wrong field: "JC of Dhar" asked as Jamiats, but DHAR is a Jamaat (and the other way round).
   const isJamiat = (v) => scope.jamiats.some((j) => textIs(j.name, v) || wordIn(j.name, v));
   const isJamaat = (v) => scope.jamaats.some((j) => textIs(j.name, v) || wordIn(j.name, v));
-  const swap = { jcs: { jamiats: "jamaats", jamaats: "jamiats" }, users: { jamiats: "jamaats", jamaats: "jamiats" }, jamaats: { jamiat: "name", name: "jamiat" }, data: { jamiat: "jamaat", jamaat: "jamiat" } }[dsKey] || {};
+  const swap = { jcs: { jamiats: "jamaats", jamaats: "jamiats" }, users: { jamiats: "jamaats", jamaats: "jamiats" }, jamaats: { jamiat: "name", name: "jamiat" }, data: { jamiat: "jamaat", jamaat: "jamiat" },
+    form_status: { jamiat: "jamaat", jamaat: "jamiat" }, coordinators: { jamiat: "jamaat", jamaat: "jamiat" } }[dsKey] || {};
   q.where = q.where.map((c) => {
     const other = swap[c.field];
     if (!other || !known[other] || c.value == null || Array.isArray(c.value) || ["empty", "not_empty"].includes(c.op)) return c;
@@ -474,6 +497,14 @@ async function runQuery(q, scope, user) {
 
   // Every condition must be understood; otherwise say so (never answer with everything).
   const allRows = await loadRows(dsKey, schema, scope, user);
+  // A Jamaat's status on a Form: the form asked about, else the newest one (said in the answer).
+  const formNotes = [];
+  if (dsKey === "form_status" && !q.where.some((c) => c.field === "form")) {
+    if (!allRows.length) return [text("There are no published Forms yet.")];
+    const latest = allRows.reduce((a, r) => (r._start > a._start ? r : a), allRows[0]).form;
+    if (new Set(allRows.map((r) => r.form)).size > 1) formNotes.push(text(`About the newest form, “${latest}”. Name a form to ask about another one.`));
+    q.where.push({ field: "form", op: "is", value: latest });
+  }
   const conds = [];
   for (const c of q.where) {
     const r = condition(c, ds, dsKey, allRows);
@@ -485,7 +516,7 @@ async function runQuery(q, scope, user) {
   const unknown = (q.fields || []).filter((f) => !(DATASETS[dsKey].fields || ds.fields)[f] && !ds.fields[f]);
   if (unknown.length) return [text(`I don't have “${unknown.join("”, “")}” for ${ds.label}. What I know about ${ds.label}: ${Object.values(ds.fields).map((f) => f.label).join(", ")}.`)];
   const seers = (f) => (DATASETS[dsKey].fields[f].roles || []).map((r) => ROLE_TEXT[r]).join(" and ");
-  const notes = hidden.length ? [text(`${hidden.map((f) => `${DATASETS[dsKey].fields[f].label}: only shown to the ${seers(f)}.`).join(" ")}`)] : [];
+  const notes = [...formNotes, ...(hidden.length ? [text(`${hidden.map((f) => `${DATASETS[dsKey].fields[f].label}: only shown to the ${seers(f)}.`).join(" ")}`)] : [])];
 
   let rows = allRows.filter((row) => conds.every((c) => c.test(row)));
   const what = conds.map((c) => c.words);
@@ -546,7 +577,7 @@ async function runQuery(q, scope, user) {
     : `${title}${sortWords ? ` (${sortWords} first)` : ""}`;
   if (!rows.length) return [...notes, text(`**${headTitle}**: none.`)];
   const values = rows.map((r) => cols.map((c) => {
-    if (c === "name" && (dsKey === "jcs" || dsKey === "users") && !r.hasName && cols.includes("email")) return "(no name set)";
+    if (c === "name" && (dsKey === "jcs" || dsKey === "users" || dsKey === "coordinators") && !r.hasName && cols.includes("email")) return "(no name set)";
     return cell(r, c, ds.fields[c]);
   }));
   // One thing, one value asked (the name/Gmail beside it don't count): answer in a sentence.
