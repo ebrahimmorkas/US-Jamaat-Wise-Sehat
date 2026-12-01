@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import FormView, { fmtWhen, myZone, phoneOk, phoneValue, shownKeys } from "./components/FormView";
 import LoginPage from "./components/LoginPage";
-import { CheckIcon, ClockIcon, InfoIcon, LockIcon, MoonIcon, SunIcon, UsersIcon, WarnIcon } from "./components/Icons";
+import { CheckIcon, ChevronLeft, ClockIcon, InfoIcon, LockIcon, MoonIcon, SunIcon, UsersIcon, WarnIcon } from "./components/Icons";
 import { fillGet, fillSubmit, fillUpload, isServerStarting } from "./lib/api";
 import { useAuth } from "./hooks/useAuth";
 
@@ -162,11 +162,21 @@ export default function FormFillPage({ id, theme, onToggleTheme }) {
   };
   const again = () => { setValues({}); setPlace({ jamiat: "", jamaat: "" }); setEditing(null); setDone(null); setProblems({}); load(); };
 
+  // Signed in -> a way back to their portal (a JC filling for a Jamaat -> Jamaat status; a Coordinator -> My forms).
+  // Opened from a personal link without signing in -> nothing to go back to.
+  const role = auth.status === "authed" && auth.user ? auth.user.role : "";
+  const back = forJ && role === "jc" ? { href: "/jc-portal/responses", label: "Back to Jamaat status" }
+    : role === "jamaat_coordinator" ? { href: "/coordinator/forms", label: "Back to My forms" }
+      : role ? { href: "/", label: "Back to the portal" } : null;
+
   // ---------- pages ----------
   const shell = (body) => (
     <div className="fill-shell">
       <div className="fill-top">
-        <span className="fill-brand"><img src="/logo.png" alt="" /> Umoor Sehhat</span>
+        <span className="fill-top-left">
+          {back && <a className="fill-back" href={back.href}><ChevronLeft /> <span>{back.label}</span></a>}
+          <span className="fill-brand"><img src="/logo.png" alt="" /> Umoor Sehhat</span>
+        </span>
         <button type="button" className={`icon-toggle${theme === "dark" ? " is-dark" : ""}`} onClick={onToggleTheme} aria-label="Switch theme">
           <span className="sun"><SunIcon /></span><span className="moon"><MoonIcon /></span>
         </button>
@@ -221,6 +231,7 @@ export default function FormFillPage({ id, theme, onToggleTheme }) {
           {form.allowEdit && <p className="muted">You can change it until {fmtWhen(form.endAt)} (your time).</p>}
           <div className="fill-actions">
             {me.onBehalf && <a className="btn btn-ghost" href="/jc-portal/responses">Back to Jamaat status</a>}
+            {!me.onBehalf && role === "jamaat_coordinator" && <a className="btn btn-ghost" href="/coordinator/forms">Back to My forms</a>}
             {form.allowEdit && <button type="button" className="btn btn-ghost" onClick={again}>See / change {me.onBehalf ? "the" : "my"} response</button>}
             {(left == null || left > 0) && <button type="button" className="btn btn-primary" onClick={again}>Fill again</button>}
           </div>
@@ -252,6 +263,7 @@ export default function FormFillPage({ id, theme, onToggleTheme }) {
           )}
           {form.allowEdit && data.mine.length > 0 && <p className="muted">You can change it until {fmtWhen(form.endAt)} (your time).</p>}
           {me.onBehalf && <p><a className="btn btn-ghost" href="/jc-portal/responses">Back to Jamaat status</a></p>}
+          {!me.onBehalf && role === "jamaat_coordinator" && <p><a className="btn btn-ghost" href="/coordinator/forms">Back to My forms</a></p>}
         </div>
       </div>
     );
