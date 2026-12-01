@@ -16,6 +16,7 @@ const { activeMasters } = require("../data");
 const { activeFields, formFields } = require("../fields");
 const { notDeleted } = require("../../lib/softDelete");
 const { runQuery } = require("./query");
+const { guideAnswer } = require("./guide");
 const { currentMonth, monthLabel, rangeText, portalMonths, isMonth, fromGregorian } = require("../../lib/month");
 
 const NOT_MINE = "I am not responsible for this.";
@@ -657,7 +658,11 @@ function help(scope) {
     : ["Which Jamiats have filled Tibb?", "Which Jamaats in Barwani have Injection done?", "How many Jamaats submitted the form this month?", "Show the comments on Tibb"];
   if (scope.role === "superadmin") ex.push("Who is the JC of Dhar?", "Just the Gmail of the JC assigned every Jamiat");
   if (scope.role !== "jc") ex.push("Names of JCs with no metrics", "Which JC has the most metrics?");
-  return [text(`I answer questions about the JC form data you can see${scope.role === "jc" ? " (only your assigned Jamaats)" : ""}: answers, activities and their dates, submitted forms, comments, Jamiats and Jamaats, and any month from the last 3 years. For example:`),
+  ex.push("Which Jamaats have not filled the latest form?", "Who is the Jamaat Coordinator of <a Jamaat>?", "Which forms are open?", "Reports generated this month");
+  if (scope.role === "superadmin") ex.push("How do I add many users from Excel?");
+  else if (scope.role === "jc") ex.push("How do I fill a form on behalf of a Jamaat?");
+  else ex.push("How do I send a reminder?");
+  return [text(`I answer questions about the data you can see${scope.role === "jc" ? " (only your assigned Jamaats)" : ""}: the monthly JC form (answers, activities and their dates, submitted forms, comments, any month from the last 3 years), Jamiats and Jamaats, the Forms filled by Jamaat Coordinators (who filled them, who hasn't), Jamaat Coordinators, reports${scope.role === "jc" ? "" : ", emails"}, and how to use each page. For example:`),
     { type: "examples", items: ex }];
 }
 
@@ -669,10 +674,11 @@ async function runIntent(user, intent) {
     const scope = await loadScope(user, null);
     return [text("Salaam! Ask me anything about the JC form data."), ...help(scope).slice(1)];
   }
+  if (kind === "guide") return guideAnswer(intent.topic, user.role) || [text("Which page or task do you mean? For example:"), ...help(await loadScope(user, null)).slice(1)];
   const m = resolveMonth(intent);
   if (m.error) return [text(m.error)];
   const scope = await loadScope(user, m.month);
-  if (!scope.jamaats.length && kind !== "help") {
+  if (!scope.jamaats.length && kind !== "help" && !(kind === "query" && ["reports", "formats", "emails", "forms", "users"].includes(intent.dataset))) {
     return [text(scope.role === "jc" ? "No Jamaats are assigned to you yet, so there is no data to answer from. Ask the Super Admin to assign your Jamaats." : "There are no active Jamiats or Jamaats yet.")];
   }
   // "count/list of question 'submission'/'form'" = who submitted the form.

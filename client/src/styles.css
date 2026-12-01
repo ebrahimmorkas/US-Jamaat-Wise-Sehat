@@ -1801,6 +1801,12 @@ dialog.purge-dlg { width: min(560px, calc(100vw - 32px)); }
 .fill-top { display: flex; justify-content: space-between; align-items: center; max-width: 760px; margin: 0 auto; padding: 14px 16px 0; }
 .fill-brand { display: flex; align-items: center; gap: 8px; font-weight: 600; color: var(--ink-2); }
 .fill-brand img { width: 28px; height: 28px; object-fit: contain; }
+/* Fill page: back to the signed-in person's portal */
+.fill-top-left { display: flex; align-items: center; gap: 14px; min-width: 0; }
+.fill-back { display: inline-flex; align-items: center; gap: 4px; padding: 6px 10px 6px 6px; border: 1px solid var(--border); border-radius: 999px;
+  background: var(--surface); color: var(--ink); font-size: 13px; font-weight: 600; text-decoration: none; white-space: nowrap; }
+.fill-back:hover { border-color: var(--brand); color: var(--brand); }
+@media (max-width: 520px) { .fill-top-left .fill-brand { display: none; } }
 .fill-main { max-width: 760px; margin: 0 auto; padding: 14px 16px 48px; }
 .fill-form { display: flex; flex-direction: column; gap: 14px; }
 .fv-card { padding: 20px; }

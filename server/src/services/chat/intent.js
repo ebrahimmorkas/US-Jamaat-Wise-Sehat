@@ -10,8 +10,10 @@ const { currentMonth, monthLabel, rangeText, portalMonths } = require("../../lib
 const { hijriMonthNames } = require("../../formConfig");
 const { norm, STATUS_WORDS } = require("./engine");
 const { schemaFor, describeSchema, OPS, DATASETS } = require("./query");
+const { TOPICS, topicList, guideTopic } = require("./guide");
+const { formTitles } = require("./more");
 
-const INTENTS = ["list", "count", "submission", "jamaat_detail", "masters", "questions", "comments", "query", "users", "help", "greeting", "off_topic", "unclear"];
+const INTENTS = ["list", "count", "submission", "jamaat_detail", "masters", "questions", "comments", "query", "users", "guide", "help", "greeting", "off_topic", "unclear"];
 const str = (v, n = 80) => (typeof v === "string" && v.trim() ? v.trim().slice(0, n) : null);
 
 /** Keeps only known fields, with safe types and lengths. */
@@ -55,6 +57,7 @@ function cleanIntent(raw) {
     if (r.count_only === true) out.count_only = true;
     if (key(r.group_by)) out.group_by = key(r.group_by);
   }
+  if (intent === "guide") { const t = str(r.topic, 40); if (t && TOPICS[t.toLowerCase()]) out.topic = t.toLowerCase(); }
   const c = str(r.clarify, 300);
   if (c && intent === "unclear") out.clarify = c;
   return out;
@@ -72,10 +75,11 @@ async function catalog(user) {
     jamiats = masters.filter((j) => js.has(String(j._id))).map((j) => ({ ...j, jamaats: j.jamaats.filter((x) => jm.has(String(x._id))) })).filter((j) => j.jamaats.length);
   }
   const months = portalMonths();
-  const schema = await schemaFor(user.role);
+  const [schema, forms] = await Promise.all([schemaFor(user.role), formTitles(user.role)]);
   return {
     role: user.role,
     schema,
+    forms: forms.slice(0, 15), // the newest Forms' titles (names only)
     month,
     first: months[months.length - 1],
     parents,
@@ -102,13 +106,14 @@ function systemPrompt(cat) {
   }).join("\n");
   return `You read questions typed into the Umoor Sehhat software and turn each into ONE JSON object. You never answer the question yourself.
 
-THE SOFTWARE: Every month (Hijri, Misri calendar) a JC fills one form per Jamaat. Jamaats belong to Jamiats. The form has these questions:
+THE SOFTWARE: Every month (Hijri, Misri calendar) a JC fills one form per Jamaat (the "monthly form" / "JC form"). Jamaats belong to Jamiats. The form has these questions:
 ${qs}
 Answer meanings: done, progress (in progress), pending, notdone, na (not applicable).
 Questions with monthly activities (e.g. Tibb) are answered once per activity (e.g. Tibb: Injection), and a done activity may have a "date done".
 The current month is ${cat.month} = ${monthLabel(cat.month)} (${rangeText(cat.month)}). Data exists from ${cat.first} to ${cat.month}. Hijri month numbers: ${hijriMonthNames.map((n, i) => `${String(i + 1).padStart(2, "0")} ${n.split(" ")[0]}`).join(", ")}.
 Jamiats this person can see: ${cat.jamiats.join(", ") || "none"}.${cat.jamaats ? `\nTheir Jamaats: ${cat.jamaats.join(", ")}.` : ""}
 The person asking is ${ROLE_TEXT[cat.role] || "a user"}.
+SEPARATELY, the Super Admin builds "Forms" (like Google Forms) that Jamaat Coordinators (one per Jamaat) fill; Media chooses their photos for PDF reports. Forms${cat.forms.length ? ` (newest first): ${cat.forms.map((t) => `"${t}"`).join(", ")}` : ": none yet"}. A question naming one of these Forms, or about Jamaat Coordinators, reports, report formats or emails, is a "query" on the datasets forms / form_status / coordinators / reports / formats / emails, never "submission"/"list"/"count".
 
 OUTPUT: only a JSON object with these keys (omit keys that don't apply):
 {"intent": one of
@@ -120,6 +125,7 @@ OUTPUT: only a JSON object with these keys (omit keys that don't apply):
    "questions" (what questions / activities / answer options exist; with "question" when one is named, e.g. "which are the activities in Tibb" -> {"intent":"questions","question":"tibb"}),
    "comments" (comments or remarks written by JCs),
    "query" (anything else about the stored lists: JCs, users, Jamiats, Jamaats, metrics, star ratings, Stats images, the Data sheet - see QUERIES),
+   "guide" (HOW to do something in the portal / where to find a page / steps, e.g. "how do I add many users", "how to send a reminder"; add "topic"),
    "help" (what can you do), "greeting" (hello/salaam/thanks only),
    "off_topic" (anything not about this software's data: general knowledge, weather, news, maths, coding, jokes, advice, other websites),
    "unclear" (about this data but too vague; then add "clarify": a short question back),
@@ -131,6 +137,7 @@ OUTPUT: only a JSON object with these keys (omit keys that don't apply):
  "submitted": true (submitted/filled the form) or false (not submitted),
  "month": "YYYY-MM" Hijri month if they name one (year defaults to the latest one not after ${cat.month}), or
  "english_date": "YYYY-MM-15" if they name an English month (e.g. November 2026),
+ "topic": for "guide" only, one of: ${topicList()},
  "query" fields (see QUERIES below)}
 
 QUERIES - for anything about the stored lists below (people, places, metrics, ratings, images, the Data sheet), use
@@ -140,7 +147,7 @@ ops: is, is_not, contains, not_contains, starts_with, ends_with, gt, gte, lt, lt
 FOLLOW-UPS: when the new message only adds or changes something (e.g. "give me gmail", "only names", "their metrics", "sort by rating", "and in Barwani?"), repeat the previous query from the earlier turns with ALL its conditions, changing only what was asked. Never ask "whose?" when an earlier turn already says it. EVERY condition in the question must become a "where" item or the sort/limit; never drop one. If a condition fits no field, still write it with the closest field name (the software will explain).
 Datasets this person may ask about:
 ${describeSchema(cat.schema)}
-Examples: ${cat.role === "jc" ? "" : `"JC with 2 stars rating" -> {"intent":"query","dataset":"jcs","where":[{"field":"rating","op":"is","value":2}]}; "Name of JC who has zero metrics" -> {"intent":"query","dataset":"jcs","where":[{"field":"metric_count","op":"is","value":0}],"fields":["name"]}; "Just give me the email of JC who has been assigned all the jamiats" -> {"intent":"query","dataset":"jcs","where":[{"field":"all_jamiats","op":"is","value":true}],"fields":["email"]}; "Who all has been assigned the Mumbai Jamiat?" -> {"intent":"query","dataset":"jcs","where":[{"field":"jamiats","op":"contains","value":"Mumbai"}],"fields":["name"]}; "Which JC has the most metrics?" -> {"intent":"query","dataset":"jcs","sort":{"field":"metric_count","dir":"desc"},"limit":1}; "Which JC names start with E" -> {"intent":"query","dataset":"jcs","where":[{"field":"name","op":"starts_with","value":"E"}],"fields":["name"]}; "Total number of jamiats assigned to a@b.com" -> {"intent":"query","dataset":"jcs","where":[{"field":"email","op":"is","value":"a@b.com"}],"fields":["name","jamiat_count"]}; after "JC with 4 metrics" -> {"intent":"query","dataset":"jcs","where":[{"field":"metric_count","op":"is","value":4}]}, the follow-up "Give me Gmail" -> {"intent":"query","dataset":"jcs","where":[{"field":"metric_count","op":"is","value":4}],"fields":["email"]}; "which jamaats are assigned to Ebrahim" -> {"intent":"query","dataset":"jcs","where":[{"field":"name","op":"contains","value":"Ebrahim"}],"fields":["name","jamaats"]}; "who is the JC of Dhar" -> {"intent":"query","dataset":"jcs","where":[{"field":"jamaats","op":"contains","value":"Dhar"}],"fields":["name"]} (a Jamaat name -> jamaats, a Jamiat name -> jamiats); "top rated JC" / "best JC" / "highest rated" -> {"intent":"query","dataset":"jcs","sort":{"field":"rating","dir":"desc"},"limit":1} (a ranking, NOT rating = 5; "top 3" -> limit 3); "JCs rated 4 or more" -> where rating gte 4;"JCs not rated yet" -> where rating empty; `}"Jamaats with more than 100 houses in Barwani" -> {"intent":"query","dataset":"jamaats","where":[{"field":"houses","op":"gt","value":100},{"field":"jamiat","op":"is","value":"Barwani"}]}; "how many Jamaats are Ummal" -> {"intent":"query","dataset":"jamaats","where":[{"field":"mauze_type","op":"is","value":"Ummal"}],"count_only":true}; "Jamaats per Mauze Type" -> {"intent":"query","dataset":"jamaats","group_by":"mauze_type"}; "what is the mauze type of Dhar" / "how many houses in Dhar" -> {"intent":"query","dataset":"jamaats","where":[{"field":"name","op":"is","value":"Dhar"}],"fields":["name","mauze_type"]} (or "houses"; "jamaat_detail" is only for the FORM answers of a Jamaat); "when was the Ahmedabad stats image uploaded" -> {"intent":"query","dataset":"stats","where":[{"field":"jamiat","op":"is","value":"Ahmedabad"},{"field":"current","op":"is","value":true}]}.
+Examples: ${cat.role === "jc" ? "" : `"JC with 2 stars rating" -> {"intent":"query","dataset":"jcs","where":[{"field":"rating","op":"is","value":2}]}; "Name of JC who has zero metrics" -> {"intent":"query","dataset":"jcs","where":[{"field":"metric_count","op":"is","value":0}],"fields":["name"]}; "Just give me the email of JC who has been assigned all the jamiats" -> {"intent":"query","dataset":"jcs","where":[{"field":"all_jamiats","op":"is","value":true}],"fields":["email"]}; "Who all has been assigned the Mumbai Jamiat?" -> {"intent":"query","dataset":"jcs","where":[{"field":"jamiats","op":"contains","value":"Mumbai"}],"fields":["name"]}; "Which JC has the most metrics?" -> {"intent":"query","dataset":"jcs","sort":{"field":"metric_count","dir":"desc"},"limit":1}; "Which JC names start with E" -> {"intent":"query","dataset":"jcs","where":[{"field":"name","op":"starts_with","value":"E"}],"fields":["name"]}; "Total number of jamiats assigned to a@b.com" -> {"intent":"query","dataset":"jcs","where":[{"field":"email","op":"is","value":"a@b.com"}],"fields":["name","jamiat_count"]}; after "JC with 4 metrics" -> {"intent":"query","dataset":"jcs","where":[{"field":"metric_count","op":"is","value":4}]}, the follow-up "Give me Gmail" -> {"intent":"query","dataset":"jcs","where":[{"field":"metric_count","op":"is","value":4}],"fields":["email"]}; "which jamaats are assigned to Ebrahim" -> {"intent":"query","dataset":"jcs","where":[{"field":"name","op":"contains","value":"Ebrahim"}],"fields":["name","jamaats"]}; "who is the JC of Dhar" -> {"intent":"query","dataset":"jcs","where":[{"field":"jamaats","op":"contains","value":"Dhar"}],"fields":["name"]} (a Jamaat name -> jamaats, a Jamiat name -> jamiats); "top rated JC" / "best JC" / "highest rated" -> {"intent":"query","dataset":"jcs","sort":{"field":"rating","dir":"desc"},"limit":1} (a ranking, NOT rating = 5; "top 3" -> limit 3); "JCs rated 4 or more" -> where rating gte 4;"JCs not rated yet" -> where rating empty; `}"Jamaats with more than 100 houses in Barwani" -> {"intent":"query","dataset":"jamaats","where":[{"field":"houses","op":"gt","value":100},{"field":"jamiat","op":"is","value":"Barwani"}]}; "how many Jamaats are Ummal" -> {"intent":"query","dataset":"jamaats","where":[{"field":"mauze_type","op":"is","value":"Ummal"}],"count_only":true}; "Jamaats per Mauze Type" -> {"intent":"query","dataset":"jamaats","group_by":"mauze_type"}; "what is the mauze type of Dhar" / "how many houses in Dhar" -> {"intent":"query","dataset":"jamaats","where":[{"field":"name","op":"is","value":"Dhar"}],"fields":["name","mauze_type"]} (or "houses"; "jamaat_detail" is only for the FORM answers of a Jamaat); "when was the Ahmedabad stats image uploaded" -> {"intent":"query","dataset":"stats","where":[{"field":"jamiat","op":"is","value":"Ahmedabad"},{"field":"current","op":"is","value":true}]}; "which jamaats have not filled <a Form>" -> {"intent":"query","dataset":"form_status","where":[{"field":"form","op":"is","value":"<the Form's title>"},{"field":"filled","op":"is","value":false}]} (no Form named, or "the latest form" -> leave out the form condition: the newest Form is used); "how many jamaats filled <a Form> in Barwani" -> form_status where form, jamiat "Barwani", filled true, count_only; "which forms are open" -> {"intent":"query","dataset":"forms","where":[{"field":"state","op":"is","value":"Open"}]}; "who is the jamaat coordinator of Dhar" -> {"intent":"query","dataset":"coordinators","where":[{"field":"jamaat","op":"is","value":"Dhar"}]}; "jamaats without a coordinator" -> {"intent":"query","dataset":"jamaats","where":[{"field":"coordinator","op":"empty"}]}; "reports generated this month" -> {"intent":"query","dataset":"reports","where":[{"field":"generated","op":"is","value":"YYYY-MM"}]} (an English month); "how do I upload users in bulk" -> {"intent":"guide","topic":"bulk_users"}.
 ${cat.role === "jc" ? `Questions about other JCs, Sahebs or users (who they are, what they handle, their metrics or anything about them) -> {"intent":"query","dataset":"jcs"} (the software replies).
 "my Jamaats"/"my Jamiats" = this person's own; e.g. "how many jamaats do I have" -> {"intent":"query","dataset":"jamaats","count_only":true}.
 ` : `JC "metrics" = permanent work a JC handles (entered by the JC); "rating" = the Super Admin's 1-5 star rating of a JC.
@@ -237,7 +244,8 @@ async function aiIntentWith(model, cat, message, history) {
 // ---------- built-in reader (no AI) ----------
 const has = (t, words) => words.some((w) => new RegExp(`(^| )${w}( |$)`).test(t));
 const DOMAIN = ["jamiat", "jamiats", "jamaat", "jamaats", "form", "forms", "submitted", "submit", "filled", "fill", "question", "questions", "activity", "activities",
-  "status", "comment", "comments", "remarks", "jc", "jcs", "user", "users", "saheb", "admin", "month", "mauze", "house", "houses", "answer", "answers", "report", "metric", "metrics", "handles", "handle", "rating", "rated", "stars"];
+  "status", "comment", "comments", "remarks", "jc", "jcs", "user", "users", "saheb", "admin", "month", "mauze", "house", "houses", "answer", "answers", "report", "metric", "metrics", "handles", "handle", "rating", "rated", "stars",
+  "coordinator", "coordinators", "reports", "format", "formats", "email", "emails", "reminder", "reminders", "tester", "testers", "media", "response", "responses", "bulk", "upload", "link", "links"];
 
 // Subjects that are never about this data, even next to a place name.
 const OFF_WORDS = ["weather", "temperature", "rain", "news", "price", "prices", "cost", "recipe", "cricket", "match", "movie", "film", "song",
@@ -256,7 +264,9 @@ function basicIntent(cat, message, history) {
   const fq = followUpQuery(cat, message, history);
   if (fq) return fq;
   if (words.length <= 4 && has(t, ["hi", "hello", "salaam", "salam", "salaams", "thanks", "thank you", "shukran"])) return { intent: "greeting" };
+  { const topic = guideTopic(t); if (topic) return { intent: "guide", topic }; }
   if (has(t, ["help", "what can you do", "how to use", "examples"])) return { intent: "help" };
+  { const f = basicForms(cat, t); if (f) return f; }
 
   const out = {};
   // question / activity named?
@@ -313,6 +323,55 @@ function basicIntent(cat, message, history) {
   if (!out.question) return { intent: "unclear", clarify: "Which question do you mean (for example Tibb, Riyadah, Nazafat or Mahul Shifa)?" };
   if (has(t, ["how many", "count", "number", "breakdown", "status", "summary"]) && !has(t, ["which", "who", "list", "show me which"])) return cleanIntent({ ...out, intent: "count" });
   return cleanIntent({ ...out, intent: out.status ? "list" : "count" });
+}
+
+// The built-in reader for Forms (built by the Super Admin), Jamaat Coordinators, reports and emails.
+// Only clear cases; anything else falls through to the older rules.
+function basicForms(cat, t) {
+  const titles = [...(cat.forms || [])].sort((a, b) => norm(b).length - norm(a).length);
+  const form = titles.find((x) => norm(x).length >= 3 && has(t, [norm(x)]));
+  const jamaat = [...cat.allJamaats].sort((a, b) => norm(b).length - norm(a).length).find((n) => norm(n).length >= 3 && has(t, [norm(n)]));
+  const jamiat = cat.jamiats.find((j) => has(t, [norm(j)]));
+  const count = /^(how many|count|number of|total)/.test(t);
+  if (form) {
+    let rest = ` ${t} `.replace(` ${norm(form)} `, " ");
+    const where = [{ field: "form", op: "is", value: form }];
+    if (jamiat && rest.includes(` ${norm(jamiat)} `)) { where.push({ field: "jamiat", op: "is", value: jamiat }); rest = rest.replace(` ${norm(jamiat)} `, " "); }
+    if (jamaat && rest.includes(` ${norm(jamaat)} `)) where.push({ field: "jamaat", op: "is", value: jamaat });
+    if (/ (not filled|not yet|haven t|hasn t|didn t|pending|remaining|missing|left|unfilled) /.test(rest)) where.push({ field: "filled", op: "is", value: false });
+    else if (/ (filled|submitted|responded|done|sent) /.test(rest)) where.push({ field: "filled", op: "is", value: true });
+    else if (!jamaat && / (open|closed|closes|close|ends|end date|stage|status of the form|responses) /.test(rest)) return cleanIntent({ intent: "query", dataset: "forms", where: [{ field: "name", op: "is", value: form }] });
+    if (/ (behalf|by jc|by the jc) /.test(rest)) where.push({ field: "by_jc", op: "is", value: true });
+    return cleanIntent({ intent: "query", dataset: "form_status", where, ...(count ? { count_only: true } : {}) });
+  }
+  // "the latest / newest form": a Form (the newest one), not the monthly JC form.
+  if (has(t, ["latest form", "newest form", "last form", "recent form", "current form"])) {
+    const where = [];
+    if (jamiat) where.push({ field: "jamiat", op: "is", value: jamiat });
+    if (jamaat) where.push({ field: "jamaat", op: "is", value: jamaat });
+    if (/ (not filled|not yet|haven t|hasn t|didn t|pending|remaining|missing|left|unfilled) /.test(` ${t} `)) where.push({ field: "filled", op: "is", value: false });
+    else if (has(t, ["filled", "submitted", "responded"])) where.push({ field: "filled", op: "is", value: true });
+    return cleanIntent({ intent: "query", dataset: "form_status", ...(where.length ? { where } : {}), ...(count ? { count_only: true } : {}) });
+  }
+  if (has(t, ["coordinator", "coordinators", "jamaat coordinator", "jamaat coordinators"]) && !has(t, ["role", "roles"])) {
+    if (has(t, ["without", "no coordinator", "not have", "don t have", "doesn t have", "missing"])) return cleanIntent({ intent: "query", dataset: "jamaats", where: [{ field: "coordinator", op: "empty" }, ...(jamiat ? [{ field: "jamiat", op: "is", value: jamiat }] : [])], ...(count ? { count_only: true } : {}) });
+    const where = [];
+    if (jamaat) where.push({ field: "jamaat", op: "is", value: jamaat });
+    else if (jamiat) where.push({ field: "jamiat", op: "is", value: jamiat });
+    return cleanIntent({ intent: "query", dataset: "coordinators", ...(where.length ? { where } : {}), ...(/(e ?mail|gmail)/.test(t) ? { fields: ["name", "email"] } : {}), ...(count ? { count_only: true } : {}) });
+  }
+  if (has(t, ["forms"]) && !has(t, ["submitted", "submit", "monthly"])) {
+    const where = has(t, ["open", "opened"]) ? [{ field: "state", op: "is", value: "Open" }] : has(t, ["closed"]) ? [{ field: "stage", op: "is", value: "Closed" }] : [];
+    return cleanIntent({ intent: "query", dataset: "forms", ...(where.length ? { where } : {}), ...(count ? { count_only: true } : {}) });
+  }
+  if (has(t, ["report format", "report formats", "formats"])) return cleanIntent({ intent: "query", dataset: "formats", ...(count ? { count_only: true } : {}) });
+  if (has(t, ["reports", "report"]) && has(t, ["generated", "made", "created", "downloaded"])) return cleanIntent({ intent: "query", dataset: "reports", ...(count ? { count_only: true } : {}) });
+  if (has(t, ["emails", "email", "reminders"]) && has(t, ["sent", "scheduled", "failed", "send"])) { // a JC gets "only for the Saheb and the Super Admin"
+    const where = has(t, ["failed"]) ? [{ field: "failed", op: "gt", value: 0 }] : has(t, ["scheduled"]) ? [{ field: "status", op: "is", value: "Scheduled" }] : [];
+    if (has(t, ["reminders", "reminder"])) where.push({ field: "kind", op: "is", value: "Form reminder" });
+    return cleanIntent({ intent: "query", dataset: "emails", ...(where.length ? { where } : {}), ...(count ? { count_only: true } : {}) });
+  }
+  return null;
 }
 
 // "Give me Gmail", "only names", "their metrics" right after a data question: the same question, those details.
@@ -440,6 +499,10 @@ async function readQuestion(user, message, history) {
       if (intent.intent === "submission") intent = { ...intent, submitted: !NOT_YET.test(norm(message)) };
       // A follow-up like "give me gmail" that the AI didn't connect to the previous question.
       if (["unclear", "off_topic", "help"].includes(intent.intent)) { const f = followUpQuery(cat, message, history); if (f) return { intent: f, source: "ai" }; }
+      // A Form named by its title (or "the latest form") is never the monthly JC form.
+      if (basic.intent === "query" && ["forms", "form_status"].includes(basic.dataset) && ["submission", "list", "count", "unclear", "off_topic"].includes(intent.intent)) return { intent: basic, source: "basic" };
+      // "How do I … / Where can I …" about a page: the built-in reader found the topic, so explain the page.
+      if (basic.intent === "guide" && intent.intent !== "guide") return { intent: basic, source: "basic" };
       // The AI asked "did you mean …?" but the built-in reader understood every word: answer instead of asking.
       if (intent.intent === "unclear" && basic.intent === "query") return { intent: fixQuery(basic, message), source: "basic" };
       // "Which Jamiat(s) …": the answer is by Jamiat, even if the AI left that out.
