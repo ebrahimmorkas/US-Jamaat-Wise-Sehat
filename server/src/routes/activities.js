@@ -1,8 +1,9 @@
 // Activities module (Super Admin and JC, same rights): one shared list of activities, each with
-// Activity Name, Description and Category. Categories come from the category master (database only).
-//   GET    /             the list + the categories
-//   POST   /             add one       { name, description, categoryId }
-//   PATCH  /:id          change one    { name?, description?, categoryId? }
+// Activity Name, Description, Category, Month (Hijri) and Week (1–4). Categories come from the category master
+// (database only). Weeks: lib/activityWeeks.js.
+//   GET    /             the list + the categories + the months that can be chosen
+//   POST   /             add one       { name, description, categoryId, month, week }
+//   PATCH  /:id          change one    { name?, description?, categoryId?, month?, week? }
 //   DELETE /:id          status "D" (kept in the database, can't be restored)
 // Bulk upload (Excel): GET /bulk/sample, POST /bulk/preview (every row checked, nothing saved),
 //   POST /bulk (adds the rows that are OK; a failed row never stops the others). Format: services/activityImport.js.
@@ -16,6 +17,8 @@ const { nameKey, NAME_MAX, DESCRIPTION_MAX } = require("../models/ActivityItem")
 const { audit, diff } = require("../services/audit");
 const { InputError, requireId, sendError } = require("../lib/validate");
 const { DELETED, notDeleted, isDeleted, markDeleted, statusChange } = require("../lib/softDelete");
+const { monthChoices, parseWeek, weekText, monthLabel, isMonth } = require("../lib/activityWeeks");
+const { currentMonth } = require("../lib/month");
 
 const router = express.Router();
 router.use(requireAuth, requireRole("superadmin", "jc"), (req, res, next) => {
@@ -24,8 +27,8 @@ router.use(requireAuth, requireRole("superadmin", "jc"), (req, res, next) => {
   next();
 });
 
-const DUPLICATE = "An activity with this name already exists in this category.";
-const FIELDS = [["name", "Activity Name"], ["description", "Description"], ["categoryName", "Category"]];
+const DUPLICATE = "An activity with this name already exists in this category for that month and week.";
+const FIELDS = [["name", "Activity Name"], ["description", "Description"], ["categoryName", "Category"], ["month", "Month", (m) => (m ? monthLabel(m) : "")], ["week", "Week"]];
 
 const out = (a, catName) => ({
   id: String(a._id),
@@ -33,6 +36,10 @@ const out = (a, catName) => ({
   description: a.description || "",
   categoryId: String(a.category),
   category: catName || "",
+  month: a.month || "",
+  monthLabel: a.month ? monthLabel(a.month) : "",
+  week: a.week || null,
+  weekDates: a.month && a.week ? weekText(a.month, a.week) : "",
   createdBy: a.createdBy || "",
   createdAt: a.createdAt || null,
   updatedBy: a.updatedBy || "",
@@ -51,14 +58,25 @@ function parseDescription(v) {
   if (s.length > DESCRIPTION_MAX) throw new InputError(`Description is too long (max ${DESCRIPTION_MAX} characters).`);
   return s;
 }
+function parseMonthKey(v) {
+  const m = String(v || "").trim();
+  if (!isMonth(m)) throw new InputError("Choose the Month.");
+  if (!monthChoices().some((x) => x.key === m)) throw new InputError("That month is too far back or ahead.");
+  return m;
+}
+function parseWeekNo(v) {
+  const w = parseWeek(v);
+  if (!w) throw new InputError("Choose the Week (1, 2, 3 or 4).");
+  return w;
+}
 async function findCategory(id) {
   if (!id) throw new InputError("Choose the Category.");
   const c = await ActivityCategory.findOne({ _id: requireId(id, "Category"), ...notDeleted(), isActive: true }).select("name").lean();
   if (!c) throw new InputError("This category is not in the category master.", 400);
   return c;
 }
-async function checkFree(categoryId, name, exceptId) {
-  const q = { category: categoryId, nameKey: nameKey(name), ...notDeleted(), ...(exceptId ? { _id: { $ne: exceptId } } : {}) };
+async function checkFree(categoryId, name, month, week, exceptId) {
+  const q = { category: categoryId, nameKey: nameKey(name), month, week, ...notDeleted(), ...(exceptId ? { _id: { $ne: exceptId } } : {}) };
   if (await ActivityItem.exists(q)) throw new InputError(DUPLICATE, 409);
 }
 async function categoryNames() {
@@ -77,6 +95,8 @@ router.get("/", async (req, res, next) => {
     res.json({
       categories: cats.map((c) => ({ id: String(c._id), name: c.name })),
       activities: items.map((a) => out(a, names.get(String(a.category)))),
+      months: monthChoices(),
+      currentMonth: currentMonth(),
       limits: { name: NAME_MAX, description: DESCRIPTION_MAX, rows: activityImport.MAX_ROWS },
     });
   } catch (err) {
@@ -151,8 +171,10 @@ router.post("/", async (req, res, next) => {
     const name = parseName(body.name);
     const description = parseDescription(body.description);
     const cat = await findCategory(body.categoryId);
-    await checkFree(cat._id, name);
-    const a = await ActivityItem.create({ name, nameKey: nameKey(name), description, category: cat._id, createdBy: req.user.email, updatedBy: req.user.email });
+    const month = parseMonthKey(body.month);
+    const week = parseWeekNo(body.week);
+    await checkFree(cat._id, name, month, week);
+    const a = await ActivityItem.create({ name, nameKey: nameKey(name), description, category: cat._id, month, week, createdBy: req.user.email, updatedBy: req.user.email });
     audit(req, "activity_created", { target: target(a, cat.name), changes: diff(null, { ...a.toObject(), categoryName: cat.name }, FIELDS) });
     res.status(201).json({ activity: out(a, cat.name) });
   } catch (err) {
@@ -176,7 +198,9 @@ router.patch("/:id", async (req, res, next) => {
       a.category = cat._id;
       catName = cat.name;
     }
-    if (a.nameKey !== before.nameKey || String(a.category) !== String(before.category)) await checkFree(a.category, a.name, a._id);
+    if ("month" in body && body.month !== a.month) a.month = parseMonthKey(body.month);
+    if ("week" in body && Number(body.week) !== a.week) a.week = parseWeekNo(body.week);
+    if (a.nameKey !== before.nameKey || String(a.category) !== String(before.category) || a.month !== before.month || a.week !== before.week) await checkFree(a.category, a.name, a.month, a.week, a._id);
     const changes = diff(before, { ...a.toObject(), categoryName: catName }, FIELDS);
     if (changes.length) {
       a.updatedBy = req.user.email;

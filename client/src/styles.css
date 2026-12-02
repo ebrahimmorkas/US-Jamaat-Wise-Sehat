@@ -2530,3 +2530,16 @@ textarea.input.kanz-input { min-height: 96px; resize: vertical; }
 .act-desc-cell { white-space: pre-line; max-width: 420px; font-size: 13px; color: var(--ink-2); }
 .act-table td.cell-main { min-width: 180px; }
 .act-table .user-sub { display: block; }
+
+/* Forms: Activities question */
+.q-act { display: grid; gap: 8px; }
+.q-act-info { margin: 0; font-size: 12.5px; color: var(--muted); }
+.q-act-info.is-empty { color: var(--t-warn); }
+.fv-empty { margin: 4px 0 0; font-size: 13px; }
+.act-period { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start; }
+.act-period .field { width: auto; }
+.kind-pill { margin-left: 8px; vertical-align: middle; }
+.users-tools.act-tools { max-width: none; flex-wrap: wrap; }
+.act-tools .input { flex: 1 1 240px; min-width: 200px; }
+.act-tools select { flex: 0 1 auto; }
+.act-tools select:nth-of-type(2) { min-width: 230px; }

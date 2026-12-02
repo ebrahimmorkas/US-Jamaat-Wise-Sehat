@@ -81,7 +81,7 @@ function FilledAnswer({ f, v }) {
           ))}
         </div>
       );
-    case "multi_select":
+    case "multi_select": case "activity":
       return <div className="rs-tags">{list.map((x) => <span key={x} className="rs-tag">{x}</span>)}</div>;
     case "long_text":
       return <div className="rs-box rs-long">{String(v)}</div>;

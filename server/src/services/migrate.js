@@ -203,7 +203,13 @@ async function seedActivityCategories() {
     added.push(name);
   }
   if (added.length) console.log(`[migrate] Activity categories added: ${added.join(", ")}`);
-  await require("../models/ActivityItem").syncIndexes();
+  // Activities added before Month / Week existed: the month they were added in (Indian time); no week.
+  const ActivityItem = require("../models/ActivityItem");
+  const { currentMonth } = require("../lib/month");
+  const old = await ActivityItem.collection.find({ month: { $exists: false } }).project({ createdAt: 1 }).toArray();
+  for (const a of old) await ActivityItem.collection.updateOne({ _id: a._id }, { $set: { month: currentMonth(a.createdAt || new Date()), week: null } });
+  if (old.length) console.log(`[migrate] ${old.length} activit${old.length === 1 ? "y" : "ies"} given the month they were added in`);
+  await ActivityItem.syncIndexes();
 }
 
 /**

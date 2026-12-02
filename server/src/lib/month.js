@@ -93,4 +93,4 @@ function monthsSince(first) {
 /** Months the JC portal offers: Moharram of (current year - formConfig.yearsBack) .. current month, newest first. */
 const portalMonths = () => monthsSince(key(parse(currentMonth())[0] - yearsBack, 1));
 
-module.exports = { isMonth, currentMonth, addMonths, monthLabel, monthName, monthRange, rangeText, monthInfo, monthsSince, portalMonths, fromGregorian };
+module.exports = { isMonth, currentMonth, addMonths, monthLabel, monthName, monthRange, rangeText, monthInfo, monthsSince, portalMonths, fromGregorian, todayMs };

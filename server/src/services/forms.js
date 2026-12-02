@@ -21,6 +21,8 @@ const TYPES = {
   multi_select: { label: "Dropdown (choose many)", group: "Choices", choice: true, many: true },
   radio: { label: "Radio buttons (choose one)", group: "Choices", choice: true },
   checkbox: { label: "Checkboxes (choose many)", group: "Choices", choice: true, many: true },
+  // Choices = the Activities module's activities added in the month the form was created (services/formActivities.js).
+  activity: { label: "Activities (choose many)", group: "Choices", many: true, activity: true },
   yes_no: { label: "Yes / No", group: "Choices" },
   rating: { label: "Star rating", group: "Choices" },
   image: { label: "Image upload", group: "Uploads", upload: "image" },
@@ -127,9 +129,14 @@ function parseField(f, i, old) {
     if (f.type !== "number") {
       for (const k of ["min", "max"]) if (out[k] != null && (!Number.isInteger(out[k]) || out[k] < 0)) throw new InputError(`${name}: the ${k === "min" ? "lowest" : "highest"} count must be a whole number.`);
       if (TEXT_MAX[f.type] && out.max != null && out.max > TEXT_MAX[f.type]) throw new InputError(`${name}: at most ${TEXT_MAX[f.type]} characters.`);
-      if (t.many && out.max != null && out.max > out.options.length) out.max = out.options.length;
+      if (t.many && out.options && out.max != null && out.max > out.options.length) out.max = out.options.length;
     }
     if (out.min != null && out.max != null && out.min > out.max) throw new InputError(`${name}: the lowest is more than the highest.`);
+  }
+  if (t.activity) {
+    // Limit to some categories of the Activities module (ids; none = every category).
+    const ids = (Array.isArray(f.categories) ? f.categories : []).map(String).filter((x) => /^[a-f0-9]{24}$/i.test(x));
+    out.categories = ids.length ? [...new Set(ids)] : undefined;
   }
   if (f.type === "rating") {
     const stars = numOrNull(f.max, `${name}: number of stars`) || 5;
@@ -204,6 +211,7 @@ function parseForm(body, existing, answered = new Set()) {
   out.endAt = date(b.endAt, "end date and time");
   if (out.startAt && out.endAt && out.endAt <= out.startAt) throw new InputError("The end must be after the start.");
   out.access = ["signed_in", "personal_link", "anyone"].includes(b.access) ? b.access : "personal_link";
+  out.kind = b.kind === "fortnightly" ? "fortnightly" : "normal";
   if (b.maxPerPerson === "" || b.maxPerPerson == null) out.maxPerPerson = null;
   else {
     const n = Number(b.maxPerPerson);
@@ -260,6 +268,7 @@ function readyProblems(form) {
   if (!form.startAt || !form.endAt) p.push("Set the start and end date and time.");
   else if (form.endAt <= new Date()) p.push("The end date and time is already past.");
   if (!form.fields.some((f) => !f.hidden && !TYPES[f.type].layout)) p.push("Add at least one question.");
+  if (form.kind === "fortnightly" && !form.fields.some((f) => !f.hidden && f.type === "activity")) p.push("A Fortnightly activity report needs an “Activities (choose many)” question.");
   return p;
 }
 
@@ -350,9 +359,10 @@ const realDate = (s) => {
 
 /**
  * Checks the answers against the form. `files(field, list)` checks upload references and returns
- * the files to store. Returns { answers, problems: { <key>: message } }.
+ * the files to store. `activityChoices` = Map(field key -> [{ label }]) for activity questions
+ * (services/formActivities.formChoices). Returns { answers, problems: { <key>: message } }.
  */
-async function checkAnswers(form, input, files, previous = {}) {
+async function checkAnswers(form, input, files, previous = {}, activityChoices = new Map()) {
   const src = input && typeof input === "object" ? input : {};
   const answers = {};
   const problems = {};
@@ -372,7 +382,9 @@ async function checkAnswers(form, input, files, previous = {}) {
     const fail = (m) => { problems[f.key] = m; };
     if (typeof v === "string") v = f.type === "long_text" ? clean(v, 20000) : oneLine(v, 20000);
     if (isEmpty(v) || (f.type === "rating" && (v === 0 || v === "0"))) {
-      if (f.required) fail("This question needs an answer.");
+      // An activity question with no activities this month can't be answered, so it isn't required then.
+      const nothingToChoose = f.type === "activity" && !(activityChoices.get(f.key) || []).length;
+      if (f.required && !nothingToChoose) fail("This question needs an answer.");
       continue;
     }
     switch (f.type) {
@@ -432,6 +444,18 @@ async function checkAnswers(form, input, files, previous = {}) {
         if (f.min != null && list.length < f.min) fail(`Choose at least ${f.min}.`);
         else if (f.max != null && list.length > f.max) fail(`Choose at most ${f.max}.`);
         else answers[f.key] = labels.filter((l) => list.includes(l)); // in the form's order
+        break;
+      }
+      case "activity": {
+        const list = Array.isArray(v) ? [...new Set(v.map(String))] : null;
+        // An activity chosen in an earlier send stays valid even if it was renamed / deleted since.
+        const before = Array.isArray(previous[f.key]) ? previous[f.key].map(String) : [];
+        const labels = [...(activityChoices.get(f.key) || []).map((o) => o.label), ...before.filter((x) => !(activityChoices.get(f.key) || []).some((o) => o.label === x))];
+        if (!list || list.some((x) => !labels.includes(x))) { fail("Choose from the activities in the list."); break; }
+        if (f.required && !list.length) { fail("Choose at least one."); break; }
+        if (f.min != null && list.length < f.min) fail(`Choose at least ${f.min}.`);
+        else if (f.max != null && list.length > f.max) fail(`Choose at most ${f.max}.`);
+        else answers[f.key] = labels.filter((l) => list.includes(l));
         break;
       }
       case "yes_no":

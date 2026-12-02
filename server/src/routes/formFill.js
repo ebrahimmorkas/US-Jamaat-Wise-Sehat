@@ -29,6 +29,7 @@ const { clientIp } = require("../lib/clientIp");
 const storage = require("../services/storage");
 const config = require("../config");
 const F = require("../services/forms");
+const formActivities = require("../services/formActivities");
 const reminders = require("../services/reminders");
 
 const router = express.Router();
@@ -153,7 +154,8 @@ const publicField = (f) => ({
   options: f.options ? f.options.map((o) => o.label) : undefined, min: f.min, max: f.max, maxFiles: f.maxFiles,
   ...(f.showIf && f.showIf.field ? { showIf: { field: f.showIf.field, values: f.showIf.values } } : {}),
 });
-function publicForm(f) {
+// activityChoices: Map(field key -> [{ label, category }]) (services/formActivities): the activity questions' choices.
+function publicForm(f, activityChoices = new Map()) {
   return {
     id: f.code, title: f.title, description: f.description || "",
     topImage: f.topImage && f.topImage.url ? storage.signedUrl(f.topImage) : "",
@@ -162,6 +164,13 @@ function publicForm(f) {
     fields: f.fields.filter((x) => !x.hidden).map((x) => {
       const out = publicField(x);
       if (F.TYPES[x.type].upload) { const r = F.uploadRules(f, x); out.accept = r.ext; out.maxMb = r.maxMb; }
+      if (x.type === "activity") {
+        const list = activityChoices.get(x.key) || [];
+        out.options = list.map((o) => o.label);
+        out.groups = list.map((o) => o.group); // where each choice is listed: "Week 1 · Tibb" (same order)
+        const p = formActivities.formPeriod(f);
+        out.period = `${p.label} (${p.range})`; // which activities these are
+      }
       return out;
     }),
   };
@@ -193,7 +202,7 @@ router.get("/:code", async (req, res, next) => {
     const used = await usedCount(form, who);
     const mine = form.allowEdit ? await earlier(form, who, String(req.get("x-edit-key") || "")) : [];
     res.json({
-      form: publicForm(form),
+      form: publicForm(form, await formActivities.formChoices(form)),
       me: {
         email: who.email, name: who.name, emailLocked: who.emailLocked, needEmail: who.needEmail, isTest: who.isTest,
         jamiat: who.place ? who.place.jamiatName : "", jamaat: who.place ? who.place.jamaatName : "", needJamaat: who.needJamaat,
@@ -300,7 +309,7 @@ router.post("/:code/submit", submitLimiter, async (req, res, next) => {
       }
       return out;
     };
-    const { answers, problems } = await F.checkAnswers(form, body.answers, files, existing ? existing.answers : {});
+    const { answers, problems } = await F.checkAnswers(form, body.answers, files, existing ? existing.answers : {}, await formActivities.formChoices(form));
     if (Object.keys(problems).length) return res.status(400).json({ error: "Some answers need attention.", problems });
 
     let r;

@@ -9,6 +9,7 @@ const { softDeleteFields } = require("../lib/softDelete");
 
 const STATUSES = ["draft", "testing", "published", "closed"];
 const ACCESS = ["signed_in", "personal_link", "anyone"];
+const KINDS = ["normal", "fortnightly"];
 
 const fileSchema = new mongoose.Schema(
   { fileId: String, filePath: String, url: String, endpoint: String, width: Number, height: Number, name: String, size: Number, type: String },
@@ -54,6 +55,8 @@ const fieldSchema = new mongoose.Schema(
     maxFiles: { type: Number, default: null },
     // Removed from the form after people answered it: hidden from the form, kept with its answers.
     hidden: { type: Boolean, default: false },
+    // Activities question: only these categories of the Activities module (ids; none = all).
+    categories: { type: [String], default: undefined },
     // Shown only when an earlier choice question has one of these answers (none = always shown).
     // On a section heading it shows / hides the whole section (until the next heading).
     showIf: { type: new mongoose.Schema({ field: String, values: [String] }, { _id: false }), default: undefined },
@@ -72,6 +75,9 @@ const formSchema = new mongoose.Schema(
     endAt: { type: Date, default: null },
     stage: { type: String, enum: STATUSES, default: "draft", index: true }, // ("status" is the delete flag)
     access: { type: String, enum: ACCESS, default: "personal_link" },
+    // normal, or "fortnightly" = a Fortnightly activity report: one form used again and again; its Activities
+    // questions list the activities of the fortnight that has just finished (services/formActivities.js).
+    kind: { type: String, enum: KINDS, default: "normal" },
     // How many times one person may fill it; null = no limit (never 0).
     maxPerPerson: { type: Number, default: null, min: 1 },
     allowEdit: { type: Boolean, default: false }, // edit a sent response until the end time
@@ -105,3 +111,4 @@ formSchema.pre("validate", function setCode() {
 module.exports = mongoose.model("Form", formSchema);
 module.exports.STATUSES = STATUSES;
 module.exports.ACCESS = ACCESS;
+module.exports.KINDS = KINDS;

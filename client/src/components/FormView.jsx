@@ -97,6 +97,10 @@ function Question({ n, f, value, problem, set, preview, locked, onUpload, onRemo
 function hintOf(f) {
   const t = f.type;
   if (t === "number") return f.min != null && f.max != null ? `Enter a number from ${f.min} to ${f.max}` : f.min != null ? `Enter a number of ${f.min} or more` : f.max != null ? `Enter a number up to ${f.max}` : "";
+  if (t === "activity") {
+    const n = f.min != null && f.max != null ? `Choose ${f.min} to ${f.max}` : f.min != null ? `Choose at least ${f.min}` : f.max != null ? `Choose up to ${f.max}` : "";
+    return [f.period ? `Activities of ${f.period}` : "", (f.options || []).length ? n : ""].filter(Boolean).join(" · ");
+  }
   if (t === "checkbox" || t === "multi_select") return f.min != null && f.max != null ? `Choose ${f.min} to ${f.max}` : f.min != null ? `Choose at least ${f.min}` : f.max != null ? `Choose up to ${f.max}` : "";
   if (t === "short_text" || t === "long_text") return f.min != null && f.max != null ? `Write ${f.min} to ${f.max} characters` : f.min != null ? `Write at least ${f.min} characters` : f.max != null ? `Up to ${f.max} characters` : "";
   if (t === "image" || t === "video" || t === "file") return `${(f.accept || []).map((e) => e.toUpperCase()).join(", ")} · up to ${f.maxMb} MB${(f.maxFiles || 1) > 1 ? ` each · up to ${f.maxFiles} files` : ""}`;
@@ -126,6 +130,10 @@ function Input({ f, value, set, id, preview, onUpload, onRemoveFile }) {
       );
     case "multi_select":
       return <div className="fv-multi"><MultiSelect label="" noun="choice" options={f.options.map((o) => ({ value: o, label: o }))} selected={Array.isArray(value) ? value : []} onChange={set} /></div>;
+    case "activity":
+      // The activities of the form's month, under their category (searchable).
+      if (!(f.options || []).length) return <p className="fv-empty muted">No activities have been added for {f.period ? f.period.replace(/ \(.*\)$/, "") : "this month"} yet.</p>;
+      return <div className="fv-multi"><MultiSelect label="" noun="activity" nounPlural="activities" options={f.options.map((o, i) => ({ value: o, label: o, group: (f.groups || [])[i] || "" }))} selected={Array.isArray(value) ? value : []} onChange={set} /></div>;
     case "radio":
       return (
         <div className="fv-choices">

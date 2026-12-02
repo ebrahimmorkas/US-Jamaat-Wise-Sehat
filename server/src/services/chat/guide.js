@@ -47,9 +47,9 @@ const TOPICS = {
     about: "the Activities page: add, edit or delete an activity (name, description, category), or add many from Excel",
     text: (role) => [
       `**Activities** (${role === "jc" ? "JC Portal" : "Super Admin"} → Activities; the Super Admin and JCs share one list)`,
-      "1. **Add an activity**: type the **Activity Name** and **Description** (English or Arabic), choose the **Category** (Tibb, Riyadah, Nazafat or Project), then **Add activity**. The same name can't be used twice in one category.",
+      "1. **Add an activity**: type the **Activity Name** and **Description** (English or Arabic), choose the **Category** (Tibb, Riyadah, Nazafat or Project), the Hijri **Month** and the **Week** (Week 1 = days 1–7, 2 = 8–14, 3 = 15–21, 4 = day 22 to the end), then **Add activity**. The same name can't be used twice in one category for the same month and week.",
       "2. **Edit** or **Delete** are on each row of All activities. A deleted activity can't be restored; the same name can be added again.",
-      "3. **Many from Excel**: Add many activities from Excel → Bulk upload → **Download sample file**. Fill the sheet **Activities** (Activity Name, Description, Category from the dropdown), one row per activity.",
+      "3. **Many from Excel**: Add many activities from Excel → Bulk upload → **Download sample file**. Fill the sheet **Activities** (Activity Name, Description, Category, Month and Week from the dropdowns; an empty Month = this month), one row per activity.",
       "4. **Choose Excel file**: every row is checked first (nothing saved) and you see how many rows failed and why (e.g. a category that isn't Tibb, Riyadah, Nazafat or Project, an empty name, a name already there). A failed row doesn't stop the others.",
       "5. Click **Add N activities**: the Ready rows are added. Fix the failed rows and upload them again.",
     ],
@@ -60,9 +60,12 @@ const TOPICS = {
     text: () => [
       "**Make a Form** (Forms page → New form)",
       "1. Title and description (and a top image if you want), then the Questions. “Show … only for some answers” on a question shows it only when an earlier choice question has the ticked answers.",
+      "   **Activities (choose many)**: a dropdown of the activities (Activities page) for the Hijri month the form is created; tick categories to show only those (none = all).",
+      "   **Form type → Fortnightly activity report**: one form used again and again; its Activities question lists the activities of the two weeks just finished (during Weeks 3–4: Weeks 1–2; during Weeks 1–2: Weeks 3–4 of the month before) and changes by itself. Everything else works like a normal form.",
       "2. **When**: the start and end date and time. **Who can fill**: Personal link (recommended), Sign in with Google, or Anyone with the link.",
       "3. **Emails & reminders**: email templates sent automatically after publishing, only to the Jamaats that haven't filled it.",
       "4. **Create form** (it starts as a Draft) → **Move to Testing** (only form testers can fill it) → **Publish**. **Close now** stops it; **Reopen** opens it again.",
+      "**Copy a form**: on the Forms page, **Make a copy** on any form (any status) makes a new Draft with the same settings, questions and emails (no responses). Change what you need, then publish it.",
     ],
   },
   share_form: {
@@ -178,6 +181,7 @@ function guideAnswer(topic, role) {
 
 // Words for the built-in reader (no AI): the first topic whose words are all in the question.
 const WORDS = [
+  ["create_form", [["fortnightly"], ["two", "week", "form"]]],
   ["activities", [["activity", "bulk"], ["activitie", "bulk"], ["activity", "excel"], ["activitie", "excel"], ["add", "activity"], ["add", "activitie"],
     ["delete", "activity"], ["edit", "activity"], ["activity", "category"], ["activitie", "page"], ["activity", "page"], ["upload", "activitie"]]],
   ["bulk_users", [["bulk"], ["many", "user"], ["excel", "user"], ["sample", "file"], ["upload", "user"]]],
@@ -189,7 +193,7 @@ const WORDS = [
   ["report_photos", [["choose", "photos"], ["photos"], ["description"]]],
   ["reports", [["report"], ["reports"]]],
   ["form_status", [["who", "filled"], ["which", "filled"], ["filled", "form"], ["jamaat", "status"], ["responses"], ["response"]]],
-  ["create_form", [["create", "form"], ["new", "form"], ["make", "form"], ["build", "form"], ["publish"], ["testing"]]],
+  ["create_form", [["copy", "form"], ["clone", "form"], ["duplicate", "form"], ["create", "form"], ["new", "form"], ["make", "form"], ["build", "form"], ["publish"], ["testing"]]],
   ["add_user", [["add", "user"], ["delete", "user"], ["edit", "user"], ["new", "user"]]],
   ["masters", [["arabic"], ["masters"], ["add", "jamaat"], ["add", "jamiat"]]],
   ["settings", [["storage"], ["settings"]]],

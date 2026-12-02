@@ -4,12 +4,12 @@ import { lower } from "../lib/helpers";
 // Searchable multi-select dropdown with an "All" option.
 //   options: [{ value, label, group? }]   (items with the same group are listed under a heading)
 //   selected: [values]   onChange(values)   noun: "Jamiat" | "Jamaat"
-export default function MultiSelect({ label, options, selected, onChange, noun, disabled, emptyText }) {
+export default function MultiSelect({ label, options, selected, onChange, noun, nounPlural, disabled, emptyText }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const box = useRef(null);
   const sel = useMemo(() => new Set(selected), [selected]);
-  const nouns = noun + "s";
+  const nouns = nounPlural || noun + "s";
 
   // Close on outside click or Escape.
   useEffect(() => {

@@ -52,7 +52,7 @@ export default function ActivitiesBulk({ onAdded, onAuthFail }) {
       <div className="panel-head">
         <div>
           <h2>Add many activities from Excel</h2>
-          <p>Download the sample, fill one row per activity (Activity Name, Description, Category; English or Arabic), then choose the file. Every row is checked before anything is added.</p>
+          <p>Download the sample, fill one row per activity (Activity Name, Description, Category, Month, Week; names in English or Arabic), then choose the file. Every row is checked before anything is added.</p>
         </div>
         {!open && <button type="button" className="btn btn-ghost" onClick={() => setOpen(true)}><UploadIcon /><span>Bulk upload</span></button>}
       </div>
@@ -86,7 +86,7 @@ export default function ActivitiesBulk({ onAdded, onAuthFail }) {
               )}
               <div className="data-scroll bulk-scroll">
                 <table className="data-table compact">
-                  <thead><tr><th>Row</th><th>Activity Name</th><th>Description</th><th>Category</th><th>Result</th></tr></thead>
+                  <thead><tr><th>Row</th><th>Activity Name</th><th>Description</th><th>Category</th><th>Month</th><th>Week</th><th>Result</th></tr></thead>
                   <tbody>
                     {rows.map((r) => (
                       <tr key={r.row} className={r.ok ? "" : "is-bad"}>
@@ -94,6 +94,8 @@ export default function ActivitiesBulk({ onAdded, onAuthFail }) {
                         <td dir="auto">{r.name || <span className="muted">—</span>}</td>
                         <td dir="auto" className="act-desc-cell">{r.description || <span className="muted">—</span>}</td>
                         <td>{r.category || <span className="muted">—</span>}</td>
+                        <td>{r.month || <span className="muted">—</span>}</td>
+                        <td>{r.week || <span className="muted">—</span>}</td>
                         <td>{r.ok ? <span className="pill good">{r.added ? "Added" : "Ready"}</span> : <span className="bulk-err">{r.error}</span>}</td>
                       </tr>
                     ))}

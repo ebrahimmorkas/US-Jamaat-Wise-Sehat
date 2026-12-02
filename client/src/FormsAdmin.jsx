@@ -5,7 +5,7 @@ import { confirmDialog } from "./components/ConfirmDialog";
 import { CloseIcon, DownloadIcon, EyeIcon, UploadIcon } from "./components/Icons";
 import {
   AuthError, isServerStarting, formsList, formGet, formCreate, formSave, formStatus, formTopImage, formTopImageRemove,
-  formLinkFor, formClearTests, formDelete, formLinksExcel, templateList,
+  formLinkFor, formClearTests, formDelete, formLinksExcel, templateList, formActivityOptions, formClone,
 } from "./lib/api";
 import { deletedLine, plural } from "./lib/helpers";
 
@@ -17,6 +17,12 @@ const STATUS = {
   closed: { label: "Closed", tone: "bad" },
 };
 const STATE_TEXT = { open: "Open now", not_started: "Not open yet", ended: "Ended", closed: "Closed", draft: "Draft", testing: "Testers only" };
+// Form type: a normal form, or one Fortnightly activity report used again and again (its Activities question
+// lists the activities of the two weeks just finished; everything else works like a normal form).
+const KIND = {
+  normal: { label: "Normal form", hint: "Its Activities questions (if any) list the activities for the month the form is created." },
+  fortnightly: { label: "Fortnightly activity report", hint: "One form used again and again: its Activities question lists the activities of the two weeks just finished, and changes by itself every two weeks. Everything else works like a normal form." },
+};
 const ACCESS = {
   personal_link: { label: "Personal link (no sign-in)", hint: "Each Coordinator gets their own link with their Gmail inside it. Nobody can change the Gmail. Recommended." },
   signed_in: { label: "Sign in with Google", hint: "Only Jamaat Coordinators who sign in with their Gmail can fill it." },
@@ -54,44 +60,54 @@ const choicesOf = (f) => (f.type === "yes_no" ? ["Yes", "No"] : f.optionsText.sp
 const refOf = (f) => f.key || f.uid;
 const blankField = (type) => ({
   uid: uid(), type, label: "", help: "", placeholder: "", required: false, optionsText: ["select", "multi_select", "radio", "checkbox"].includes(type) ? "Option 1\nOption 2" : "",
-  options: [], min: "", max: type === "rating" ? "5" : "", accept: [], size: { n: "", unit: "MB" }, maxFiles: "1",
+  options: [], min: "", max: type === "rating" ? "5" : "", accept: [], size: { n: "", unit: "MB" }, maxFiles: "1", categories: [],
 });
+// Activities question: its choices from the month's activities (same as the server: a name in two of the
+// shown categories is written "Name (Category)"). acts = GET /api/forms/activity-options.
+function activityChoices(f, acts) {
+  if (!acts) return [];
+  const list = acts.activities.filter((a) => !f.categories.length || f.categories.includes(a.categoryId));
+  const count = new Map();
+  for (const a of list) { const k = a.name.toLowerCase(); count.set(k, (count.get(k) || 0) + 1); }
+  return list.map((a) => ({ label: count.get(a.name.toLowerCase()) > 1 ? `${a.name} (${a.category}${a.week ? `, Week ${a.week}` : ""})` : a.name, group: a.group }));
+}
 // Emails & reminders (an email template + when + to whom). Hours before closing are typed as days + hours.
 const ruleIn = (r) => ({ uid: uid(), key: r.key, template: r.template, when: r.when, days: r.when === "before_close" ? String(Math.floor(r.hours / 24)) : "", hrs: r.when === "before_close" ? String(r.hours % 24) : "", at: toLocal(r.at), audience: r.audience, state: r.state, dueAt: r.dueAt });
 const ruleOut = (r) => ({ key: r.key, template: r.template, when: r.when, hours: r.when === "before_close" ? (Number(r.days) || 0) * 24 + (Number(r.hrs) || 0) : 0, at: r.when === "at" ? fromLocal(r.at) : null, audience: r.audience });
 const blankRule = (first) => ({ uid: uid(), key: "", template: "", when: first ? "publish" : "before_close", days: first ? "" : "1", hrs: first ? "" : "0", at: "", audience: "coordinators", state: null, dueAt: null });
 function toDraft(f) {
   return {
-    id: f.id, title: f.title, description: f.description, startAt: toLocal(f.startAt), endAt: toLocal(f.endAt), access: f.access,
+    id: f.id, title: f.title, description: f.description, startAt: toLocal(f.startAt), endAt: toLocal(f.endAt), access: f.access, kind: f.kind || "normal",
     maxPerPerson: f.maxPerPerson == null ? "" : String(f.maxPerPerson), allowEdit: f.allowEdit, sendCopy: f.sendCopy,
     reminders: (f.reminders || []).map(ruleIn), imageExt: f.imageExt || [], imageSize: sizeIn(f.imageMaxMb),
     fields: f.fields.filter((x) => !x.hidden).map((x) => ({
       uid: uid(), key: x.key, type: x.type, label: x.label || "", help: x.help || "", placeholder: x.placeholder || "", required: !!x.required,
       options: x.options || [], optionsText: (x.options || []).map((o) => o.label).join("\n"),
       min: x.min == null ? "" : String(x.min), max: x.max == null ? "" : String(x.max), accept: x.accept || [], size: sizeIn(x.maxSizeMb),
-      maxFiles: x.maxFiles == null ? "1" : String(x.maxFiles),
+      maxFiles: x.maxFiles == null ? "1" : String(x.maxFiles), categories: x.categories || [],
       showIf: x.showIf && x.showIf.field ? { field: x.showIf.field, values: x.showIf.values || [] } : null,
     })),
   };
 }
-const newDraft = () => ({ id: "", title: "", description: "", startAt: "", endAt: "", access: "personal_link", maxPerPerson: "", allowEdit: false, sendCopy: false, reminders: [], imageExt: [], imageSize: { n: "", unit: "MB" }, fields: [blankField("short_text")] });
+const newDraft = () => ({ id: "", title: "", description: "", startAt: "", endAt: "", access: "personal_link", kind: "normal", maxPerPerson: "", allowEdit: false, sendCopy: false, reminders: [], imageExt: [], imageSize: { n: "", unit: "MB" }, fields: [blankField("short_text")] });
 // Choices keep their ids when the text is the same, so saved answers stay linked.
 function toBody(d) {
   return {
-    title: d.title, description: d.description, startAt: fromLocal(d.startAt), endAt: fromLocal(d.endAt), access: d.access,
+    title: d.title, description: d.description, startAt: fromLocal(d.startAt), endAt: fromLocal(d.endAt), access: d.access, kind: d.kind,
     maxPerPerson: d.maxPerPerson === "" ? null : Number(d.maxPerPerson), allowEdit: d.allowEdit, sendCopy: d.sendCopy,
     reminders: d.reminders.map(ruleOut), imageExt: d.imageExt, imageMaxMb: sizeOut(d.imageSize),
     fields: d.fields.map((f) => ({
       key: f.key, type: f.type, label: f.label, help: f.help, placeholder: f.placeholder, required: f.required,
       options: f.optionsText.split("\n").map((s) => s.trim()).filter(Boolean).map((label) => ({ label, id: (f.options.find((o) => o.label === label) || {}).id })),
       min: numOut(f.min), max: numOut(f.max), accept: f.accept, maxSizeMb: sizeOut(f.size), maxFiles: numOut(f.maxFiles),
+      ...(f.type === "activity" ? { categories: f.categories } : {}),
       uid: f.key ? undefined : f.uid, // new questions: conditions name them by this
       showIf: f.showIf && f.showIf.field ? f.showIf : null,
     })),
   };
 }
 // The form as the filler sees it (for the preview).
-function previewForm(d, meta, topImage) {
+function previewForm(d, meta, topImage, acts) {
   return {
     title: d.title, description: d.description, topImage,
     fields: d.fields.map((f, i) => {
@@ -102,6 +118,7 @@ function previewForm(d, meta, topImage) {
         options: f.optionsText.split("\n").map((s) => s.trim()).filter(Boolean), min: numOut(f.min), max: numOut(f.max), maxFiles: numOut(f.maxFiles) || 1,
         accept: ext, maxMb: kind ? Math.min(sizeOut(f.size) || (kind === "image" && sizeOut(d.imageSize)) || meta.maxMb[kind], meta.maxMb[kind]) : undefined,
         showIf: f.showIf && f.showIf.field ? f.showIf : undefined,
+        ...(f.type === "activity" ? (() => { const c = activityChoices(f, acts); return { options: c.map((o) => o.label), groups: c.map((o) => o.group), period: acts ? `${acts.period.label} (${acts.period.range})` : "" }; })() : {}),
       };
     }),
   };
@@ -145,6 +162,15 @@ export default function FormsAdmin({ onAuthExpired }) {
 
   const shown = list.filter((f) => !f.deleted);
   const edit = async (f) => { try { const r = await formGet(f.id); setOpen(r.form); } catch (err) { fail(err); } };
+  // A new Draft with the same settings and questions; it opens in the editor.
+  const clone = async (f) => {
+    setBusy(true);
+    try {
+      const r = await formClone(f.id);
+      const notes = (r.notes || []).join(" ");
+      setOpen({ ...r.form, notice: `Made a copy of “${f.title}”. It is a Draft: change what you need, then publish it. Responses are not copied.${notes ? ` ${notes}` : ""}` });
+    } catch (err) { fail(err); } finally { setBusy(false); }
+  };
   const remove = async (f) => {
     if (!(await confirmDialog({ tone: "danger", title: `Delete “${f.title}”?`, confirmText: "Delete",
       message: `Its link stops working at once.\n\nIt gets status D (deleted) in the database and can't be restored. Its ${plural(f.responses, "response")} stay in the database.` }))) return;
@@ -171,7 +197,7 @@ export default function FormsAdmin({ onAuthExpired }) {
               {shown.map((f, i) => (
                 <tr key={f.id} className={f.deleted ? "is-deleted" : ""}>
                   <td className="idx">{i + 1}</td>
-                  <td className="cell-main"><span className="jm-name">{f.title}</span><small className="user-sub">{plural(f.fields.filter((x) => !x.hidden && !["heading", "paragraph"].includes(x.type)).length, "question")}</small></td>
+                  <td className="cell-main"><span className="jm-name">{f.title}</span>{f.kind === "fortnightly" && <span className="pill info kind-pill" title="Its Activities question lists the two weeks just finished">Fortnightly</span>}<small className="user-sub">{plural(f.fields.filter((x) => !x.hidden && !["heading", "paragraph"].includes(x.type)).length, "question")}</small></td>
                   <td data-label="Status">{f.deleted ? <span className="pill bad" title={deletedLine(f)}>Deleted (D)</span> : <span className={`pill ${STATUS[f.status].tone}`}>{STATUS[f.status].label}</span>}
                     {!f.deleted && f.status !== "draft" && STATE_TEXT[f.state] !== STATUS[f.status].label && <small className="user-sub">{STATE_TEXT[f.state]}</small>}</td>
                   <td className="muted" data-label="Open">{f.startAt ? <>{fmtWhen(f.startAt)}<br />to {fmtWhen(f.endAt)}</> : "Dates not set"}</td>
@@ -180,6 +206,7 @@ export default function FormsAdmin({ onAuthExpired }) {
                   <td className="row-actions">
                     <>
                       <button type="button" className="mini-btn" onClick={() => edit(f)} disabled={busy}>Edit</button>
+                      <button type="button" className="mini-btn" onClick={() => clone(f)} disabled={busy} title="A new Draft form with the same settings and questions">Make a copy</button>
                       {f.status !== "draft" && <button type="button" className="mini-btn" onClick={() => copy(f.link).then(() => setMsg({ type: "ok", text: f.access === "personal_link" ? "Copied the form's address. People need their own personal link to fill it (Edit → Share this form)." : "Link copied." }))}>Copy link</button>}
                       <button type="button" className="mini-btn danger" onClick={() => remove(f)} disabled={busy}>Delete</button>
                     </>
@@ -279,7 +306,7 @@ function FormEditor({ start, meta, onClose, onAuthExpired }) {
   const [saved, setSaved] = useState(start); // server copy (null = not created yet)
   const [d, setD] = useState(() => (start ? toDraft(start) : newDraft()));
   const [base, setBase] = useState(() => JSON.stringify(toBody(start ? toDraft(start) : newDraft())));
-  const [msg, setMsg] = useState(null);
+  const [msg, setMsg] = useState(() => (start && start.notice ? { type: "ok", text: start.notice } : null));
   const [busy, setBusy] = useState(false);
   const [preview, setPreview] = useState(false);
   const [linkEmail, setLinkEmail] = useState("");
@@ -289,6 +316,18 @@ function FormEditor({ start, meta, onClose, onAuthExpired }) {
   const dirty = JSON.stringify(toBody(d)) !== base;
   const answered = useMemo(() => new Set((saved && saved.answered) || []), [saved]);
   const zone = myZone();
+  // Activities questions: the categories and the activities they list now: a normal form, the month it was
+  // created (a new form: this month); a Fortnightly activity report, the two weeks just finished.
+  const actMonth = saved ? saved.activityMonth : "";
+  const kind = d.kind;
+  const needActs = d.fields.some((f) => f.type === "activity");
+  const [acts, setActs] = useState(null);
+  useEffect(() => {
+    if (!needActs) return undefined;
+    let alive = true;
+    formActivityOptions(actMonth, kind).then((r) => { if (alive) setActs(r); }).catch((err) => { if (alive && err instanceof AuthError) onAuthExpired(); });
+    return () => { alive = false; };
+  }, [needActs, actMonth, kind, onAuthExpired]);
 
   // Just published / saved: show how the automatic emails went (they go out within a minute).
   const waiting = !!(saved && saved.status === "published" && (saved.reminders || []).some((r) => (!r.state || r.state.status === "sending") && r.dueAt && new Date(r.dueAt) <= new Date()));
@@ -504,7 +543,7 @@ function FormEditor({ start, meta, onClose, onAuthExpired }) {
             {d.fields.map((f, i) => (
               <FieldCard key={f.uid} f={f} i={i} count={d.fields.length} types={types} groups={groups} meta={meta} locked={!!f.key && answered.has(f.key)} all={d.fields}
                 set={(p) => setF(i, p)} up={() => moveF(i, -1)} down={() => moveF(i, 1)} remove={() => removeF(i)} dup={() => dupF(i)}
-                extChips={extChips} sizeBox={sizeBox} />
+                extChips={extChips} sizeBox={sizeBox} acts={acts && acts.kind === d.kind ? acts : null} isNew={!saved} />
             ))}
             <label className="field add-q"><span className="field-label">Add a field</span>
               <select value="" onChange={(e) => addF(e.target.value)}>
@@ -522,6 +561,21 @@ function FormEditor({ start, meta, onClose, onAuthExpired }) {
               <input className="input" type="datetime-local" value={d.startAt} onChange={(e) => setD({ ...d, startAt: e.target.value })} /></label>
             <label className="field wide"><span className="field-label">End date and time *</span>
               <input className="input" type="datetime-local" value={d.endAt} min={d.startAt || undefined} onChange={(e) => setD({ ...d, endAt: e.target.value })} /></label>
+          </div>
+
+          <div className="panel ed-section">
+            <h2>Form type</h2>
+            <div className="access-cards">
+              {Object.entries(KIND).map(([k, a]) => (
+                <label key={k} className={`access-card${d.kind === k ? " is-on" : ""}`}>
+                  <input type="radio" name="kind" checked={d.kind === k} onChange={() => setD({ ...d, kind: k })} />
+                  <span><b>{a.label}</b><small>{a.hint}</small></span>
+                </label>
+              ))}
+            </div>
+            {d.kind === "fortnightly" && !d.fields.some((f) => f.type === "activity") && (
+              <p className="ann-warn">Add an <b>Activities (choose many)</b> question: it is the part that changes every two weeks.</p>
+            )}
           </div>
 
           <div className="panel ed-section">
@@ -570,12 +624,12 @@ function FormEditor({ start, meta, onClose, onAuthExpired }) {
         </span>
       </div>
 
-      {preview && <PreviewDialog form={previewForm(d, meta, saved && saved.topImage ? saved.topImage.src : pendingTop ? pendingTop.url : "")} onClose={() => setPreview(false)} />}
+      {preview && <PreviewDialog form={previewForm(d, meta, saved && saved.topImage ? saved.topImage.src : pendingTop ? pendingTop.url : "", acts)} onClose={() => setPreview(false)} />}
     </div>
   );
 }
 
-function FieldCard({ f, i, count, types, groups, meta, locked, all, set, up, down, remove, dup, extChips, sizeBox }) {
+function FieldCard({ f, i, count, types, groups, meta, locked, all, set, up, down, remove, dup, extChips, sizeBox, acts, isNew }) {
   const t = types.find((x) => x.key === f.type) || {};
   const layout = t.layout;
   return (
@@ -602,6 +656,7 @@ function FieldCard({ f, i, count, types, groups, meta, locked, all, set, up, dow
         <label className="field wide"><span className="field-label">Choices (one per line)</span>
           <textarea className="input" rows={Math.min(8, Math.max(3, f.optionsText.split("\n").length + 1))} value={f.optionsText} onChange={(e) => set({ optionsText: e.target.value })} /></label>
       )}
+      {t.activity && <ActivityPick f={f} acts={acts} isNew={isNew} set={set} />}
       <div className="q-row">
         {["short_text", "long_text", "email", "phone", "number"].includes(f.type) && (
           <label className="field"><span className="field-label">Placeholder</span><input className="input" value={f.placeholder} maxLength={150} onChange={(e) => set({ placeholder: e.target.value })} /></label>
@@ -631,6 +686,36 @@ function FieldCard({ f, i, count, types, groups, meta, locked, all, set, up, dow
       </>}
       {!layout && <label className="check"><input type="checkbox" checked={f.required} onChange={(e) => set({ required: e.target.checked })} /> Required</label>}
       <ShowIf f={f} i={i} all={all} set={set} />
+    </div>
+  );
+}
+
+// Activities question: which categories (none = all), and which activities people will see.
+function ActivityPick({ f, acts, isNew, set }) {
+  if (!acts) return <p className="muted q-act-info">Loading the activities…</p>;
+  const n = activityChoices(f, acts).length;
+  const toggle = (id) => set({ categories: f.categories.includes(id) ? f.categories.filter((x) => x !== id) : [...f.categories, id] });
+  return (
+    <div className="q-act">
+      <span className="field-label">Categories (none ticked = all)</span>
+      <div className="chips">
+        {acts.categories.map((c) => (
+          <label key={c.id} className={`chip-check${f.categories.includes(c.id) ? " is-on" : ""}`}>
+            <input type="checkbox" checked={f.categories.includes(c.id)} onChange={() => toggle(c.id)} />{c.name}
+          </label>
+        ))}
+      </div>
+      <p className={`q-act-info${n ? "" : " is-empty"}`}>
+        {acts.kind === "fortnightly" ? <>
+          Fortnightly activity report: people choose from the activities of the <b>two weeks just finished</b>. Now that is{" "}
+          <b>{acts.period.label}</b> ({acts.period.range}): <b>{plural(n, "activity", "activities")}</b>{f.categories.length ? " in the ticked categories" : ""}.
+          It moves on by itself: during Weeks 3–4 it asks about Weeks 1–2, during Weeks 1–2 about Weeks 3–4 of the month before.
+        </> : <>
+          People choose from the activities for <b>{acts.month.label}</b> ({acts.month.range}), the month this form {isNew ? "is created" : "was created"}:{" "}
+          <b>{plural(n, "activity", "activities")}</b>{f.categories.length ? " in the ticked categories" : ""} now. Activities added later for that month appear too.
+        </>}
+        {!n && " With none, the question is left out of what people must answer."}
+      </p>
     </div>
   );
 }

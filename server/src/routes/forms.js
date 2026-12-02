@@ -1,5 +1,5 @@
 // Forms the Super Admin builds (instead of Google Forms) for Jamaat Coordinators.
-//   Super Admin:  GET /meta, GET /, GET /:id, POST /, PUT /:id, POST /:id/status, POST|DELETE /:id/top-image,
+//   Super Admin:  GET /meta, GET /, GET /:id, POST /, PUT /:id, POST /:id/clone, POST /:id/status, POST|DELETE /:id/top-image,
 //                 GET /:id/link?email=, GET /:id/links.xlsx, DELETE /:id/test-responses, DELETE /:id
 //   JC:           GET /jc-links   — the open forms with a link for each Jamaat Coordinator of their Jamaats
 //                 GET /jc-links/:code/links.xlsx — personal-link form: the Excel of those links (one sheet per Jamiat)
@@ -21,6 +21,8 @@ const { notDeleted, isDeleted, markDeleted, deletedInfo } = require("../lib/soft
 const storage = require("../services/storage");
 const config = require("../config");
 const F = require("../services/forms");
+const formActivities = require("../services/formActivities");
+const { currentMonth, isMonth } = require("../lib/month");
 const mail = require("../services/email");
 const EmailTemplate = require("../models/EmailTemplate");
 const reminders = require("../services/reminders");
@@ -65,6 +67,8 @@ function formOut(f, counts = {}) {
     emailReady: mail.isReady(),
     reminders: reminderOut(f),
     imageExt: f.imageExt || [], imageMaxMb: f.imageMaxMb,
+    activityMonth: formActivities.formMonth(f), // a normal form: the Hijri month whose activities its activity questions list
+    kind: f.kind || "normal",
     fields: (f.fields || []).map((x) => ({ ...(x.toObject ? x.toObject() : x), options: x.options || undefined })),
     link: F.formLink(f.code),
     responses: counts.responses || 0,
@@ -194,6 +198,24 @@ async function sendLinksBook(res, f, wb) {
 // ---------- Super Admin ----------
 router.get("/meta", admin, (req, res) => res.json(F.meta()));
 
+// Activities question (builder): the categories and the activities its questions list now, to tick categories
+// and to show the choices in the preview. ?kind=fortnightly: the fortnight just finished; otherwise a Hijri
+// month (?month=YYYY-MM, default this month = the month a new form gets).
+router.get("/activity-options", admin, async (req, res, next) => {
+  try {
+    const kind = req.query.kind === "fortnightly" ? "fortnightly" : "normal";
+    const month = isMonth(req.query.month) ? req.query.month : currentMonth();
+    const period = kind === "fortnightly" ? formActivities.formPeriod(null, kind) : { month, weeks: null, ...formActivities.monthOut(month) };
+    const cats = await formActivities.categories();
+    const list = await formActivities.periodActivities(period, cats);
+    res.json({
+      kind, period: { month: period.month, weeks: period.weeks, label: period.label, range: period.range },
+      month: formActivities.monthOut(period.month), categories: cats,
+      activities: list.map(({ order, ...a }) => ({ ...a, group: formActivities.groupOf(a) })),
+    });
+  } catch (err) { sendError(err, res, next); }
+});
+
 router.get("/", admin, async (req, res, next) => {
   try {
     const forms = await Form.find(notDeleted()).sort({ createdAt: -1 }).lean();
@@ -294,6 +316,53 @@ router.put("/:id", admin, async (req, res, next) => {
     const counts = (await countsFor([f._id])).get(String(f._id)) || {};
     res.json({ form: formOut(f, { ...counts, answered: [...answered] }) });
   } catch (err) { sendError(err, res, next); }
+});
+
+// "Make a copy": a new Draft form with the same settings and questions, from a form in any status.
+// Not copied: responses, the status, links (a new code), what the automatic emails already did (they are sent
+// again by the copy when it is published), Media's report title / date. The top image is copied as a NEW file
+// (removing or replacing it on one form never touches the other). Questions the original hid (removed after
+// they had answers) are left out. An email whose template was deleted since is left out.
+// Activities questions of a normal form list the activities of the month the COPY is created.
+router.post("/:id/clone", admin, async (req, res, next) => {
+  try {
+    const src = await findForm(req.params.id);
+    notDeletedForm(src);
+    const o = src.toObject();
+    const notes = [];
+    const ids = [...new Set((o.reminders || []).map((r) => String(r.template)))];
+    const live = new Set((await EmailTemplate.find({ _id: { $in: ids }, ...notDeleted() }).select("_id").lean()).map((t) => String(t._id)));
+    const rem = (o.reminders || []).filter((r) => live.has(String(r.template)));
+    if (rem.length < (o.reminders || []).length) notes.push(`${(o.reminders || []).length - rem.length} automatic email(s) left out: their template was deleted.`);
+    const fields = (o.fields || []).filter((x) => !x.hidden);
+    const shown = new Set(fields.map((x) => x.key));
+    const title = `Copy of ${o.title}`.slice(0, 200);
+    const copy = new Form({
+      title, description: o.description || "", startAt: o.startAt, endAt: o.endAt, access: o.access, kind: o.kind || "normal",
+      maxPerPerson: o.maxPerPerson, allowEdit: !!o.allowEdit, sendCopy: !!o.sendCopy,
+      reminders: rem.map(({ state, ...r }) => r),
+      reportPhotos: o.reportPhotos, reportTitleLang: o.reportTitleLang, reportDateLang: o.reportDateLang,
+      imageExt: o.imageExt, imageMaxMb: o.imageMaxMb,
+      // a condition on a left-out (hidden) question is dropped
+      fields: fields.map((x) => (x.showIf && x.showIf.field && !shown.has(x.showIf.field) ? { ...x, showIf: undefined } : x)),
+      stage: "draft", createdBy: req.user.email, updatedBy: req.user.email,
+    });
+    if (o.topImage && o.topImage.fileId) {
+      try {
+        const { bytes } = await storage.readFile(o.topImage);
+        const ext = (/\.([a-z0-9]{1,5})$/i.exec(o.topImage.name || "") || [])[1] || (o.topImage.type || "image/jpeg").split("/")[1] || "jpg";
+        const kept = await storage.uploadImage(bytes, { fileName: `form-top.${ext.toLowerCase()}`, type: o.topImage.type, folder: `${config.forms.folder}/top` });
+        copy.topImage = { ...kept, name: o.topImage.name, size: bytes.length, type: o.topImage.type, width: o.topImage.width, height: o.topImage.height };
+      } catch {
+        notes.push("The top image couldn't be copied: add it again on the copy.");
+      }
+    }
+    await copy.save();
+    audit(req, "form_created", { target: target(copy), details: { fields: copy.fields.length, access: copy.access, copiedFrom: o.title, copiedFromStatus: STATUS_LABEL[o.stage] } });
+    res.status(201).json({ form: formOut(copy, { answered: [] }), notes });
+  } catch (err) {
+    sendError(err, res, next);
+  }
 });
 
 // Draft -> Testing -> Published -> Closed (-> Published again). Testing / Published need dates and a question.
