@@ -258,6 +258,15 @@ export const usersBulkSample = () => saveBlob("/api/users/bulk/sample");
 export const usersBulkPreview = (file) => request("/api/users/bulk/preview", { method: "POST", file });
 export const usersBulkAdd = (file) => request("/api/users/bulk", { method: "POST", file });
 
+// Activities module (Super Admin + JC): name, description, category (from the category master); Excel upload.
+export const activitiesList = () => request("/api/activities");
+export const activityCreate = (body) => request("/api/activities", { method: "POST", body });
+export const activityUpdate = (id, body) => request(`/api/activities/${id}`, { method: "PATCH", body });
+export const activityDelete = (id) => request(`/api/activities/${id}`, { method: "DELETE" });
+export const activitiesBulkSample = () => saveBlob("/api/activities/bulk/sample");
+export const activitiesBulkPreview = (file) => request("/api/activities/bulk/preview", { method: "POST", file });
+export const activitiesBulkAdd = (file) => request("/api/activities/bulk", { method: "POST", file });
+
 // Responses (Super Admin, Saheb, JC — a JC sees only their own Jamaats). Forms are addressed by their code.
 const rq = (p) => new URLSearchParams(Object.entries(p || {}).filter(([, v]) => v != null && v !== "")).toString();
 export const resultsList = () => request("/api/form-results");
