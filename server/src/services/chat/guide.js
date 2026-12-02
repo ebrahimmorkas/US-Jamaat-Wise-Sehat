@@ -42,6 +42,18 @@ const TOPICS = {
       "Up to 2000 rows per file. Each added user is in the activity log.",
     ],
   },
+  activities: {
+    roles: ["superadmin", "jc"],
+    about: "the Activities page: add, edit or delete an activity (name, description, category), or add many from Excel",
+    text: (role) => [
+      `**Activities** (${role === "jc" ? "JC Portal" : "Super Admin"} → Activities; the Super Admin and JCs share one list)`,
+      "1. **Add an activity**: type the **Activity Name** and **Description** (English or Arabic), choose the **Category** (Tibb, Riyadah, Nazafat or Project), then **Add activity**. The same name can't be used twice in one category.",
+      "2. **Edit** or **Delete** are on each row of All activities. A deleted activity can't be restored; the same name can be added again.",
+      "3. **Many from Excel**: Add many activities from Excel → Bulk upload → **Download sample file**. Fill the sheet **Activities** (Activity Name, Description, Category from the dropdown), one row per activity.",
+      "4. **Choose Excel file**: every row is checked first (nothing saved) and you see how many rows failed and why (e.g. a category that isn't Tibb, Riyadah, Nazafat or Project, an empty name, a name already there). A failed row doesn't stop the others.",
+      "5. Click **Add N activities**: the Ready rows are added. Fix the failed rows and upload them again.",
+    ],
+  },
   create_form: {
     roles: ["superadmin"],
     about: "build a Form for Jamaat Coordinators: questions, conditions, dates, publish, close",
@@ -166,6 +178,8 @@ function guideAnswer(topic, role) {
 
 // Words for the built-in reader (no AI): the first topic whose words are all in the question.
 const WORDS = [
+  ["activities", [["activity", "bulk"], ["activitie", "bulk"], ["activity", "excel"], ["activitie", "excel"], ["add", "activity"], ["add", "activitie"],
+    ["delete", "activity"], ["edit", "activity"], ["activity", "category"], ["activitie", "page"], ["activity", "page"], ["upload", "activitie"]]],
   ["bulk_users", [["bulk"], ["many", "user"], ["excel", "user"], ["sample", "file"], ["upload", "user"]]],
   ["fill_on_behalf", [["behalf"], ["fill", "for", "jamaat"]]],
   ["share_form", [["personal", "link"], ["links", "excel"], ["share", "form"], ["form", "link"]]],

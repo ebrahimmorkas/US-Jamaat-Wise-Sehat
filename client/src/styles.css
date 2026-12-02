@@ -2523,3 +2523,10 @@ textarea.input.kanz-input { min-height: 96px; resize: vertical; }
 .bulk-note { display: block; color: var(--muted); font-size: 12px; margin-top: 3px; }
 .data-table tr.is-bad td { background: color-mix(in srgb, var(--soft-bad) 45%, transparent); }
 .bulk-result .tester-pill { margin-left: 6px; }
+
+/* Activities (Super Admin + JC) */
+.act-form .field { width: auto; }
+.act-form select { max-width: 260px; }
+.act-desc-cell { white-space: pre-line; max-width: 420px; font-size: 13px; color: var(--ink-2); }
+.act-table td.cell-main { min-width: 180px; }
+.act-table .user-sub { display: block; }
