@@ -29,6 +29,7 @@ const { clientIp } = require("../lib/clientIp");
 const storage = require("../services/storage");
 const config = require("../config");
 const F = require("../services/forms");
+const { reportPeriod } = require("../lib/activityWeeks");
 const formActivities = require("../services/formActivities");
 const reminders = require("../services/reminders");
 
@@ -152,6 +153,7 @@ async function onBehalf(me, sealedJamaat, isTest) {
 const publicField = (f) => ({
   key: f.key, type: f.type, label: f.label, help: f.help, placeholder: f.placeholder, required: f.required,
   options: f.options ? f.options.map((o) => o.label) : undefined, min: f.min, max: f.max, maxFiles: f.maxFiles,
+  ...(f.type === "activity" ? { allowOther: f.allowOther !== false, actPhotos: f.actPhotos || 0, photoNeeded: !!f.photoNeeded } : {}),
   ...(f.showIf && f.showIf.field ? { showIf: { field: f.showIf.field, values: f.showIf.values } } : {}),
 });
 // activityChoices: Map(field key -> [{ label, category }]) (services/formActivities): the activity questions' choices.
@@ -170,6 +172,7 @@ function publicForm(f, activityChoices = new Map()) {
         out.groups = list.map((o) => o.group); // where each choice is listed: "Week 1 · Tibb" (same order)
         const p = formActivities.formPeriod(f);
         out.period = `${p.label} (${p.range})`; // which activities these are
+        if (x.actPhotos > 0) { const r = F.uploadRules(f, x); out.accept = r.ext; out.maxMb = r.maxMb; }
       }
       return out;
     }),
@@ -227,7 +230,11 @@ router.get("/:code", async (req, res, next) => {
 function filesForBrowser(answers) {
   const out = {};
   for (const [k, v] of Object.entries(answers || {})) {
-    out[k] = Array.isArray(v) && v.length && v[0] && typeof v[0] === "object" && v[0].upload ? v.map((x) => ({ id: F.seal(x.upload), name: x.name, size: x.size, type: x.type })) : v;
+    const file = (x) => ({ id: F.seal(x.upload), name: x.name, size: x.size, type: x.type });
+    if (Array.isArray(v) && v.length && v[0] && typeof v[0] === "object" && v[0].upload) out[k] = v.map(file);
+    else if (Array.isArray(v) && v.some((x) => x && typeof x === "object" && x.name)) { // activities (with their photos)
+      out[k] = F.activityEntries(v).map((e) => ({ k: e.k, name: e.name, other: !!e.other, photos: e.photos.filter((p) => p && p.upload).map(file) }));
+    } else out[k] = v;
   }
   return out;
 }
@@ -237,7 +244,7 @@ router.post("/:code/upload", uploadLimiter, express.raw({ type: "application/oct
   try {
     const form = await loadForm(req.params.code);
     await filler(req, form, { typedEmail: "" });
-    const field = form.fields.find((x) => x.key === req.query.field && !x.hidden && F.TYPES[x.type].upload);
+    const field = form.fields.find((x) => x.key === req.query.field && !x.hidden && (F.TYPES[x.type].upload || (x.type === "activity" && x.actPhotos > 0)));
     if (!field) throw new InputError("This question doesn't take files. Reload the form.");
     let fileName = "";
     try { fileName = decodeURIComponent(String(req.get("x-file-name") || "")).replace(/[\\/]/g, "_").slice(0, 150); } catch { /* keep empty */ }
@@ -315,7 +322,7 @@ router.post("/:code/submit", submitLimiter, async (req, res, next) => {
     let r;
     let editKey;
     if (existing) {
-      const before = new Set(Object.values(existing.answers || {}).flat().filter((x) => x && x.upload).map((x) => String(x.upload)));
+      const before = new Set(F.uploadsIn(existing.answers).map(String));
       existing.answers = answers;
       existing.jamiat = where.jamiat;
       existing.jamaat = where.jamaat;
@@ -337,6 +344,7 @@ router.post("/:code/submit", submitLimiter, async (req, res, next) => {
       r = await FormResponse.create({
         form: form._id, isTest: who.isTest, via: who.via, email: who.email, emailKey: who.emailKey, verified: who.verified,
         name: who.name, user: who.user, jamiat: where.jamiat, jamaat: where.jamaat, answers, ...(editKey ? { editKeyHash: F.hash(editKey) } : {}),
+        ...(form.kind === "fortnightly" ? { period: reportPeriod().key } : {}), // the fortnight it reports on
         ...(who.onBehalf ? { onBehalf: true, filledBy: { user: who.onBehalf.user, email: who.onBehalf.email, name: who.onBehalf.name, role: "jc" } } : {}),
       });
     }

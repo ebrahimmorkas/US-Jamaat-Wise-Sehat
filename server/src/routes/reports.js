@@ -16,7 +16,11 @@
 //   Generate (Super Admin, Saheb, JC = own Jamaats, Media):
 //     POST /generate { form, format, name } -> { job }    GET /jobs/:id    GET /jobs/:id/:which (photos | not-filled)
 //     GET  /history                 reports generated earlier (own; Super Admin: everyone's), to make again
+//     POST /check { form, format, period } -> places whose description is missing (asked before Generate)
 //   Media never gets the list of Jamaats not filled.
+// Forms whose Activities question takes photos: each activity a Jamaat did is its own place in the report (its
+// photos, and its description from the Activities module; one typed under "Other activities" has none until
+// Media types it). Fortnightly activity reports: one fortnight at a time (?period= / body.period).
 // Ids on the website are sealed (never database ids). Reports are made one at a time and kept for 2 hours.
 const express = require("express");
 const crypto = require("crypto");
@@ -41,6 +45,8 @@ const { notDeleted } = require("../lib/softDelete");
 const F = require("../services/forms");
 const storage = require("../services/storage");
 const R = require("../services/reportPdf");
+const ActivityItem = require("../models/ActivityItem");
+const { reportPeriod, periodFromKey } = require("../lib/activityWeeks");
 const config = require("../config");
 
 const MAX_FORMAT_MB = 12;
@@ -197,7 +203,37 @@ async function sampleNames(layout) {
 
 // ---------- forms and their photos ----------
 const stagesFor = (req) => (req.user.role === "superadmin" ? ["testing", "published", "closed"] : ["published", "closed"]);
-const photoFields = (form) => form.fields.filter((x) => x.type === "image");
+const photoFields = (form) => form.fields.filter((x) => x.type === "image" || (x.type === "activity" && !x.hidden && x.actPhotos > 0));
+/** The Activities question with photos: then each activity is its own place in the report. */
+const activityField = (form) => form.fields.find((x) => x.type === "activity" && !x.hidden && x.actPhotos > 0) || null;
+const HAS_ARABIC = /[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]/;
+
+// A place on the website: the sealed Jamaat + "." + which of its places (see ReportPick.item).
+const ITEM_RE = /^(|p:\d{4}-\d{2}-w(12|34)|[a-f0-9]{8})$/;
+const placeId = (x) => `${F.seal(x.jamaat._id)}.${x.item}`;
+function readPlace(v) {
+  const s = String(v || "");
+  const i = s.indexOf(".");
+  const jamaat = F.unseal(i < 0 ? s : s.slice(0, i));
+  const item = i < 0 ? "" : s.slice(i + 1);
+  if (!jamaat || !ITEM_RE.test(item)) throw new InputError("Jamaat not found. Reload the page.", 404);
+  return { jamaat, item };
+}
+async function findPlace(req, form, v) {
+  const { jamaat, item } = readPlace(v);
+  const { places } = await placesOf(req, form);
+  const x = places.find((e) => e.filled && String(e.jamaat._id) === jamaat && e.item === item);
+  if (!x) throw new InputError("Jamaat not found. Reload the page.", 404);
+  return x;
+}
+const placeWhat = (x) => ({ jamaat: x.jamaat.name, jamiat: x.jamaat.jamiat, ...(x.activity ? { activity: x.activity.name } : {}), ...(x.period ? { period: x.period } : {}) });
+const placeLabel = (x) => `${x.jamaat.name}${x.activity ? ` · ${x.activity.name}` : ""}`;
+
+/** Fortnightly report: the fortnights it has responses for (newest first) and the one asked for. */
+const periodOfResponse = (r) => r.period || reportPeriod(r.createdAt).key;
+function periodsOut(keys) {
+  return keys.map((k) => { const p = periodFromKey(k); return p ? { key: k, label: p.label, range: p.range } : null; }).filter(Boolean);
+}
 
 async function findForm(req, code) {
   if (!F.isCode(code)) throw new InputError("Form not found.", 404);
@@ -223,46 +259,107 @@ async function jamaatsInScope(req) {
 }
 
 /**
- * Every Jamaat in scope with its photos in the order they were uploaded (responses oldest first, then the
- * form's photo questions in order) and the photos going in the report (Media's choice, or the first ones).
+ * The report's places, Jamiat then Jamaat A-Z: { places, periods, period }.
+ *   A normal form: one place per Jamaat (its photos: responses oldest first, then the photo questions in order).
+ *   A Fortnightly activity report: the same, for one fortnight (`period`; none = every fortnight, one place each).
+ *   An Activities question with photos: one place per activity a Jamaat did (its photos; its description from the
+ *   Activities module, or what Media typed; an "Other" activity has none until Media types it).
+ * Each place: { jamaat, item, filled, photos, chosen, picked, pickedBy, activity, description, descriptionLang,
+ *   descFrom: "media" | "activity" | "", missing, period }. Jamaats that haven't filled: one place, filled: false.
  */
-async function photosOf(req, form) {
+async function placesOf(req, form, { period } = {}) {
   const jms = await jamaatsInScope(req);
-  const responses = await FormResponse.find({ form: form._id, isTest: false, jamaat: { $in: jms.map((j) => j._id) } })
-    .sort({ createdAt: 1 }).select("jamaat answers createdAt").lean();
-  const fields = photoFields(form);
+  const fortnightly = form.kind === "fortnightly";
+  const actField = activityField(form);
+  let responses = await FormResponse.find({ form: form._id, isTest: false, jamaat: { $in: jms.map((j) => j._id) } })
+    .sort({ createdAt: 1 }).select("jamaat answers createdAt period").lean();
+  for (const r of responses) r._period = fortnightly ? periodOfResponse(r) : "";
+  const periods = fortnightly ? [...new Set(responses.map((r) => r._period))].sort().reverse() : [];
+  if (fortnightly && period) responses = responses.filter((r) => r._period === period);
+  const imageFields = form.fields.filter((x) => x.type === "image");
   const ids = [];
-  for (const r of responses) for (const fl of fields) for (const a of (r.answers || {})[fl.key] || []) if (a && a.upload) ids.push(a.upload);
+  for (const r of responses) {
+    const a = r.answers || {};
+    if (actField) for (const e of F.activityEntries(a[actField.key])) for (const p of e.photos) { if (p && p.upload) ids.push(p.upload); }
+    else for (const fl of imageFields) for (const x of a[fl.key] || []) if (x && x.upload) ids.push(x.upload);
+  }
+  const jmIds = jms.map((j) => j._id);
   const [ups, added, picks, notes] = await Promise.all([
     FormUpload.find({ _id: { $in: ids }, form: form._id, kind: "image", response: { $ne: null }, reportStatus: { $ne: "D" } }).select("fileId filePath url endpoint name type size response createdAt").lean(),
-    FormUpload.find({ form: form._id, report: true, kind: "image", jamaat: { $in: jms.map((j) => j._id) }, reportStatus: { $ne: "D" } })
-      .sort({ createdAt: 1 }).select("fileId filePath url endpoint name type size jamaat addedBy createdAt").lean(),
-    ReportPick.find({ form: form._id, jamaat: { $in: jms.map((j) => j._id) } }).lean(),
-    ReportNote.find({ form: form._id, jamaat: { $in: jms.map((j) => j._id) } }).select("jamaat text lang").lean(),
+    FormUpload.find({ form: form._id, report: true, kind: "image", jamaat: { $in: jmIds }, reportStatus: { $ne: "D" } })
+      .sort({ createdAt: 1 }).select("fileId filePath url endpoint name type size jamaat item addedBy createdAt").lean(),
+    ReportPick.find({ form: form._id, jamaat: { $in: jmIds } }).lean(),
+    ReportNote.find({ form: form._id, jamaat: { $in: jmIds } }).select("jamaat item text lang").lean(),
   ]);
-  const noteOf = new Map(notes.map((n) => [String(n.jamaat), n]));
+  const k2 = (jamaat, item) => `${jamaat}|${item || ""}`;
+  const noteOf = new Map(notes.map((n) => [k2(n.jamaat, n.item), n]));
+  const pickOf = new Map(picks.map((p) => [k2(p.jamaat, p.item), p]));
   const upOf = new Map(ups.map((u) => [String(u._id), u]));
-  const pickOf = new Map(picks.map((p) => [String(p.jamaat), p]));
-  const filled = new Set(responses.map((r) => String(r.jamaat)));
   const count = form.reportPhotos || 2;
-  return jms.map((j) => {
-    const photos = [];
-    for (const r of responses) {
-      if (String(r.jamaat) !== String(j._id)) continue;
-      for (const fl of fields) {
-        for (const a of (r.answers || {})[fl.key] || []) {
-          const u = a && a.upload && upOf.get(String(a.upload));
-          if (u && String(u.response) === String(r._id)) photos.push({ ...u, field: fl.label, at: r.createdAt });
-        }
-      }
-    }
-    for (const u of added) if (String(u.jamaat) === String(j._id)) photos.push({ ...u, field: "Added on Choose photos", at: u.createdAt, added: true });
-    const pick = pickOf.get(String(j._id));
+  // the activities' descriptions (as they are now in the Activities module)
+  const actIds = [];
+  if (actField) for (const r of responses) for (const e of F.activityEntries((r.answers || {})[actField.key])) if (e.act && /^[a-f0-9]{24}$/.test(String(e.act))) actIds.push(e.act);
+  const descOf = new Map((actIds.length ? await ActivityItem.find({ _id: { $in: actIds } }).select("description").lean() : []).map((x) => [String(x._id), x.description || ""]));
+
+  const place = (j, item, photos, extra = {}) => {
+    for (const u of added) if (String(u.jamaat) === String(j._id) && (u.item || "") === item) photos.push({ ...u, field: "Added on Choose photos", at: u.createdAt, added: true });
+    const pick = pickOf.get(k2(j._id, item));
     const have = new Set(photos.map((p) => String(p._id)));
     const chosen = pick ? pick.uploads.map(String).filter((id) => have.has(id)).slice(0, count) : photos.slice(0, count).map((p) => String(p._id));
-    const note = noteOf.get(String(j._id));
-    return { jamaat: j, filled: filled.has(String(j._id)), photos, chosen, picked: !!pick, description: (note && note.text) || "", descriptionLang: (note && note.lang) || "lud", pickedBy: pick && pick.by ? pick.by.name || ROLE_NAME[pick.by.role] || "Media" : "" }; // a name, never a Gmail
-  });
+    const note = noteOf.get(k2(j._id, item));
+    let description = (note && note.text) || "";
+    let descriptionLang = (note && note.lang) || "lud";
+    let descFrom = description ? "media" : "";
+    const autoDesc = extra.activity && extra.activity.act ? (descOf.get(String(extra.activity.act)) || "").trim() : "";
+    if (!description && autoDesc) { description = autoDesc; descriptionLang = HAS_ARABIC.test(autoDesc) ? "lud" : "en"; descFrom = "activity"; }
+    return {
+      jamaat: j, item, filled: true, photos, chosen, picked: !!pick, activity: null, period: "", ...extra,
+      description, descriptionLang, descFrom, autoDesc, missing: !!extra.activity && !description,
+      pickedBy: pick && pick.by ? pick.by.name || ROLE_NAME[pick.by.role] || "Media" : "", // a name, never a Gmail
+    };
+  };
+  const places = [];
+  for (const j of jms) {
+    const mine = responses.filter((r) => String(r.jamaat) === String(j._id));
+    if (!mine.length) { if (!fortnightly || period) places.push({ jamaat: j, item: "", filled: false, photos: [], chosen: [] }); continue; }
+    if (actField) {
+      let any = false;
+      for (const r of mine) {
+        for (const e of F.activityEntries((r.answers || {})[actField.key])) {
+          if (!e.k) continue; // an answer from before activities had their own places
+          any = true;
+          const photos = e.photos.map((p) => p && p.upload && upOf.get(String(p.upload))).filter((u) => u && String(u.response) === String(r._id))
+            .map((u) => ({ ...u, field: e.name, at: r.createdAt }));
+          places.push(place(j, e.k, photos, { activity: { name: e.name, other: !!e.other, category: e.category || "", week: e.week || null, act: e.act || null }, period: r._period }));
+        }
+      }
+      if (!any) places.push({ jamaat: j, item: "", filled: true, noActivity: true, photos: [], chosen: [], period: mine[mine.length - 1]._period });
+      continue;
+    }
+    const groups = fortnightly && !period ? [...new Set(mine.map((r) => r._period))] : [fortnightly ? period : ""];
+    for (const g of groups) {
+      const photos = [];
+      for (const r of mine) {
+        if (fortnightly && r._period !== g) continue;
+        for (const fl of imageFields) {
+          for (const a of (r.answers || {})[fl.key] || []) {
+            const u = a && a.upload && upOf.get(String(a.upload));
+            if (u && String(u.response) === String(r._id)) photos.push({ ...u, field: fl.label, at: r.createdAt });
+          }
+        }
+      }
+      places.push(place(j, fortnightly ? `p:${g}` : "", photos, { period: g }));
+    }
+  }
+  return { places, periods, period: period || "" };
+}
+
+/** The fortnight asked for (a Fortnightly activity report): the one given, or the newest with responses. */
+async function periodFor(req, form, asked) {
+  if (form.kind !== "fortnightly") return "";
+  if (asked && periodFromKey(asked)) return String(asked);
+  const { periods } = await placesOf(req, form);
+  return periods[0] || reportPeriod().key;
 }
 
 const ROLE_NAME = { media: "Media", superadmin: "Super Admin" };
@@ -271,9 +368,19 @@ const thumb = (u) => storage.variantUrl(u, { w: 360, h: 360 });
 
 router.get("/forms", async (req, res, next) => {
   try {
-    const forms = await Form.find({ stage: { $in: stagesFor(req) }, "fields.type": "image", ...notDeleted() }).sort({ startAt: -1 }).lean();
+    const forms = await Form.find({ stage: { $in: stagesFor(req) }, $or: [{ "fields.type": "image" }, { "fields.actPhotos": { $gt: 0 } }], ...notDeleted() }).sort({ startAt: -1 }).lean();
+    const list = forms.filter((f) => photoFields(f).length);
+    // Fortnightly reports: the fortnights each has responses for (to choose one when generating)
+    const fort = list.filter((f) => f.kind === "fortnightly");
+    const rs = fort.length ? await FormResponse.find({ form: { $in: fort.map((f) => f._id) }, isTest: false }).select("form period createdAt").lean() : [];
+    const keysOf = new Map();
+    for (const r of rs) { const k = String(r.form); if (!keysOf.has(k)) keysOf.set(k, new Set()); keysOf.get(k).add(periodOfResponse(r)); }
     res.json({
-      forms: forms.map((f) => ({ code: f.code, title: f.title, status: f.stage, state: F.stateOf(f), startAt: f.startAt, endAt: f.endAt, photosPerJamaat: f.reportPhotos || 2 })),
+      forms: list.map((f) => ({
+        code: f.code, title: f.title, status: f.stage, state: F.stateOf(f), startAt: f.startAt, endAt: f.endAt, photosPerJamaat: f.reportPhotos || 2,
+        kind: f.kind || "normal", byActivity: !!activityField(f),
+        ...(f.kind === "fortnightly" ? { periods: periodsOut([...(keysOf.get(String(f._id)) || [])].sort().reverse()) } : {}),
+      })),
     });
   } catch (err) { next(err); }
 });
@@ -281,18 +388,22 @@ router.get("/forms", async (req, res, next) => {
 router.get("/forms/:code/photos", chooser, async (req, res, next) => {
   try {
     const form = await findForm(req, req.params.code);
-    const list = await photosOf(req, form);
-    const filled = list.filter((x) => x.filled);
+    const period = await periodFor(req, form, req.query.period);
+    const { places: list, periods } = await placesOf(req, form, { period });
+    const filled = list.filter((x) => x.filled && !x.noActivity);
     res.json({
       form: {
         code: form.code, title: form.title, status: form.stage, photosPerJamaat: form.reportPhotos || 2,
+        kind: form.kind || "normal", byActivity: !!activityField(form), period, periods: periodsOut(periods.includes(period) || !period ? periods : [period, ...periods]),
         reportTitle: form.reportTitle || "", reportDate: form.reportDate || "", titleLang: form.reportTitleLang || "lud", dateLang: form.reportDateLang || "lud",
       },
       maxPhotoMb: config.forms.maxMb.image, photoExt: config.forms.extensions.image,
-      ...(req.user.role === "media" ? {} : { notFilled: list.length - filled.length }),
+      ...(req.user.role === "media" ? {} : { notFilled: list.filter((x) => !x.filled).length }),
+      noActivity: list.filter((x) => x.noActivity).length,
       jamaats: filled.map((x) => ({
-        id: F.seal(x.jamaat._id), jamiat: x.jamaat.jamiat, name: x.jamaat.name, picked: x.picked, pickedBy: x.pickedBy,
-        description: x.description, descriptionLang: x.descriptionLang,
+        id: placeId(x), jamiat: x.jamaat.jamiat, name: x.jamaat.name, picked: x.picked, pickedBy: x.pickedBy,
+        description: x.description, descriptionLang: x.descriptionLang, descFrom: x.descFrom, missing: x.missing, autoDescription: x.autoDesc || "",
+        ...(x.activity ? { activity: { name: x.activity.name, other: x.activity.other, category: x.activity.category, week: x.activity.week } } : {}),
         chosen: x.chosen.map((id) => x.photos.findIndex((p) => String(p._id) === id)),
         photos: x.photos.map(photoOut),
       })),
@@ -316,14 +427,12 @@ router.put("/forms/:code/picks", chooser, async (req, res, next) => {
   try {
     const form = await findForm(req, req.params.code);
     const b = req.body || {};
-    const jamaatId = F.unseal(b.jamaat);
-    if (!jamaatId) throw new InputError("Jamaat not found. Reload the page.", 404);
-    const entry = (await photosOf(req, form)).find((x) => String(x.jamaat._id) === jamaatId);
-    if (!entry || !entry.filled) throw new InputError("Jamaat not found. Reload the page.", 404);
+    const entry = await findPlace(req, form, b.jamaat);
+    const at = { form: form._id, jamaat: entry.jamaat._id, item: entry.item };
     const count = form.reportPhotos || 2;
     let label;
     if (b.photos === null) {
-      await ReportPick.deleteOne({ form: form._id, jamaat: jamaatId });
+      await ReportPick.deleteOne(at);
       label = "first photos";
     } else {
       if (!Array.isArray(b.photos)) throw new InputError("Choose the photos.");
@@ -332,11 +441,11 @@ router.put("/forms/:code/picks", chooser, async (req, res, next) => {
       if (ids.length > count) throw new InputError(`Choose at most ${count} photo${count === 1 ? "" : "s"} (photos per Jamaat).`);
       const have = new Set(entry.photos.map((p) => String(p._id)));
       if (ids.some((x) => !have.has(x))) throw new InputError("A photo was not found. Reload the page.", 404);
-      await ReportPick.updateOne({ form: form._id, jamaat: jamaatId },
+      await ReportPick.updateOne(at,
         { $set: { uploads: ids, by: { email: req.user.email, name: req.user.name || "", role: req.user.role } } }, { upsert: true });
       label = `${ids.length} chosen`;
     }
-    audit(req, "report_photos_chosen", { target: { type: "form", id: String(form._id), label: form.title }, details: { jamaat: entry.jamaat.name, jamiat: entry.jamaat.jamiat, photos: label } });
+    audit(req, "report_photos_chosen", { target: { type: "form", id: String(form._id), label: form.title }, details: { ...placeWhat(entry), photos: label } });
     res.json({ ok: true });
   } catch (err) { sendFail(err, res, next); }
 });
@@ -376,19 +485,18 @@ router.put("/forms/:code/description", chooser, async (req, res, next) => {
   try {
     const form = await findForm(req, req.params.code);
     const b = req.body || {};
-    const jamaatId = F.unseal(b.jamaat);
-    if (!jamaatId) throw new InputError("Jamaat not found. Reload the page.", 404);
-    const entry = (await photosOf(req, form)).find((x) => String(x.jamaat._id) === jamaatId);
-    if (!entry || !entry.filled) throw new InputError("Jamaat not found. Reload the page.", 404);
+    const entry = await findPlace(req, form, b.jamaat);
     const text = String(b.text == null ? "" : b.text).replace(/\r\n?/g, "\n").replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim();
     if (text.length > MAX_DESC) throw new InputError(`The description is too long (at most ${MAX_DESC} letters).`);
     const lang = langOf(b.lang);
     checkLetters(text, "Description", lang);
     // the language is kept with an empty description too (it is what Media chose for this Jamaat)
-    await ReportNote.updateOne({ form: form._id, jamaat: jamaatId },
+    // An activity's place: empty = the activity's own description (Activities module) again.
+    await ReportNote.updateOne({ form: form._id, jamaat: entry.jamaat._id, item: entry.item },
       { $set: { text, lang, by: { email: req.user.email, name: req.user.name || "", role: req.user.role } } }, { upsert: true });
-    audit(req, "report_description_saved", { target: { type: "form", id: String(form._id), label: form.title }, details: { jamaat: entry.jamaat.name, jamiat: entry.jamaat.jamiat, letters: text.length, lang, before: entry.description.length } });
-    res.json({ description: text, lang });
+    audit(req, "report_description_saved", { target: { type: "form", id: String(form._id), label: form.title }, details: { ...placeWhat(entry), letters: text.length, lang, before: entry.descFrom === "media" ? entry.description.length : 0 } });
+    const now = (await findPlace(req, form, b.jamaat));
+    res.json({ description: now.description, lang: now.descriptionLang, descFrom: now.descFrom, missing: now.missing });
   } catch (err) { sendFail(err, res, next); }
 });
 
@@ -397,19 +505,16 @@ const photoBody = express.raw({ type: "application/octet-stream", limit: Math.ro
 router.post("/forms/:code/photos", chooser, photoBody, async (req, res, next) => {
   try {
     const form = await findForm(req, req.params.code);
-    const jamaatId = F.unseal(req.query.jamaat);
-    if (!jamaatId) throw new InputError("Jamaat not found. Reload the page.", 404);
-    const entry = (await photosOf(req, form)).find((x) => String(x.jamaat._id) === jamaatId);
-    if (!entry || !entry.filled) throw new InputError("Jamaat not found. Reload the page.", 404);
+    const entry = await findPlace(req, form, req.query.jamaat);
     const fileName = fileNameOf(req) || "photo.jpg";
     const mb = config.forms.maxMb.image;
     const { ext, type } = F.checkUpload(req.body, fileName, { kind: "image", ext: config.forms.extensions.image, maxBytes: Math.round(mb * 1024 * 1024), maxMb: mb });
     const kept = await storage.uploadImage(req.body, { fileName: `report.${ext}`, type, folder: `${config.forms.folder}/${form._id}` });
     const up = await FormUpload.create({
       form: form._id, field: "report", kind: "image", ...kept, name: fileName, size: req.body.length, type,
-      report: true, jamaat: jamaatId, addedBy: { email: req.user.email, name: req.user.name || "", role: req.user.role },
+      report: true, jamaat: entry.jamaat._id, ...(entry.item ? { item: entry.item } : {}), addedBy: { email: req.user.email, name: req.user.name || "", role: req.user.role },
     });
-    audit(req, "report_photo_added", { target: { type: "form", id: String(form._id), label: form.title }, details: { jamaat: entry.jamaat.name, jamiat: entry.jamaat.jamiat, file: fileName } });
+    audit(req, "report_photo_added", { target: { type: "form", id: String(form._id), label: form.title }, details: { ...placeWhat(entry), file: fileName } });
     res.status(201).json({ photo: photoOut({ ...up.toObject(), field: "Added on Choose photos", at: up.createdAt, added: true }) });
   } catch (err) { sendFail(err, res, next); }
 });
@@ -419,12 +524,12 @@ router.delete("/forms/:code/photos/:id", chooser, async (req, res, next) => {
   try {
     const form = await findForm(req, req.params.code);
     const id = F.unseal(req.params.id);
-    const entry = id && (await photosOf(req, form)).find((x) => x.filled && x.photos.some((p) => String(p._id) === id));
+    const entry = id && (await placesOf(req, form)).places.find((x) => x.filled && x.photos.some((p) => String(p._id) === id));
     if (!entry) throw new InputError("Photo not found. Reload the page.", 404);
     const p = entry.photos.find((x) => String(x._id) === id);
     await FormUpload.updateOne({ _id: id }, { $set: { reportStatus: "D", reportDeletedAt: new Date(), reportDeletedBy: who(req) } });
-    await ReportPick.updateOne({ form: form._id, jamaat: entry.jamaat._id }, { $pull: { uploads: p._id } });
-    audit(req, "report_photo_deleted", { target: { type: "form", id: String(form._id), label: form.title }, details: { jamaat: entry.jamaat.name, jamiat: entry.jamaat.jamiat, file: p.name || "", added: !!p.added } });
+    await ReportPick.updateOne({ form: form._id, jamaat: entry.jamaat._id, item: entry.item }, { $pull: { uploads: p._id } });
+    audit(req, "report_photo_deleted", { target: { type: "form", id: String(form._id), label: form.title }, details: { ...placeWhat(entry), file: p.name || "", added: !!p.added } });
     res.json({ ok: true });
   } catch (err) { sendFail(err, res, next); }
 });
@@ -483,20 +588,21 @@ const jobOut = (j) => ({
   id: j.id, status: j.status, step: j.step, done: j.done, total: j.total, error: j.error || "",
   form: j.formTitle, format: j.formatName, createdAt: j.createdAt,
   files: Object.fromEntries(Object.entries(j.files || {}).map(([k, f]) => [k, { name: f.name, pages: f.pages, size: f.size }])),
+  period: j.periodLabel || "", missing: j.missing || 0,
   failed: j.failed || 0, jamaats: j.jamaats || 0, photos: j.photos || 0, notFilled: j.notFilled == null ? null : j.notFilled, noPhoto: j.noPhoto || 0,
 });
 
-async function runJob(job, { req, form, format, fileName }) {
+async function runJob(job, { req, form, format, fileName, period }) {
   job.status = "running";
   job.step = "Reading the responses";
-  const list = await photosOf(req, form);
-  const filled = list.filter((x) => x.filled);
+  const { places: list } = await placesOf(req, form, { period });
+  const filled = list.filter((x) => x.filled && !x.noActivity);
   const slots = format.layout.slots;
   const maxPer = Math.max(...slots.map((s) => s.images.length));
   const upOf = new Map(filled.flatMap((x) => x.photos.map((p) => [String(p._id), p])));
   const groups = filled.map((x) => ({ jamiat: x.jamaat.jamiat, jamiatAr: x.jamaat.jamiatAr, jamaat: x.jamaat.name, jamaatAr: x.jamaat.nameAr, description: x.description, descriptionLang: x.descriptionLang, photos: x.chosen.slice(0, maxPer).map((id) => upOf.get(id)) }))
     .filter((g) => g.photos.length);
-  const noPhoto = filled.filter((x) => !x.chosen.length);
+  const noPhoto = [...filled.filter((x) => !x.chosen.length), ...list.filter((x) => x.noActivity)];
   const notFilled = list.filter((x) => !x.filled);
   // Each Jamaat's place on the page decides how many of its photos fit (extra ones are left out).
   groups.forEach((g, i) => { g.photos = g.photos.slice(0, slots[i % slots.length].images.length); });
@@ -506,6 +612,7 @@ async function runJob(job, { req, form, format, fileName }) {
   const media = req.user.role === "media"; // Media doesn't get the list of Jamaats not filled
   job.notFilled = media ? null : notFilled.length;
   job.noPhoto = noPhoto.length;
+  job.missing = format.layout.slots.some((sl) => (sl.description || []).length) ? filled.filter((x) => x.missing && x.chosen.length).length : 0;
 
   // photos are fetched a few at a time, ahead of where the report is
   const W = Math.max(format.photoW || 50, format.photoH || 50);
@@ -542,10 +649,10 @@ async function runJob(job, { req, form, format, fileName }) {
     job.step = "Making the list of Jamaats not filled";
     const nf = await R.notFilledPdf({
       title: form.title,
-      note: `Jamaats that have not filled the form${req.user.role === "jc" ? " (your Jamaats)" : ""} · made ${made}`,
+      note: `Jamaats that have not filled the form${req.user.role === "jc" ? " (your Jamaats)" : ""}${job.periodLabel ? ` · ${job.periodLabel}` : ""} · made ${made}`,
       sections: [
         { title: "Not filled", rows: notFilled.map((x) => ({ jamiat: x.jamaat.jamiat, jamaat: x.jamaat.name })), empty: "Every Jamaat has filled the form." },
-        ...(noPhoto.length ? [{ title: "Filled, but no photo", rows: noPhoto.map((x) => ({ jamiat: x.jamaat.jamiat, jamaat: x.jamaat.name })) }] : []),
+        ...(noPhoto.length ? [{ title: activityField(form) ? "Filled, but no photo (or no activity)" : "Filled, but no photo", rows: noPhoto.map((x) => ({ jamiat: x.jamaat.jamiat, jamaat: x.noActivity ? `${x.jamaat.name} · no activity` : placeLabel(x) })) }] : []),
       ],
     });
     const p2 = path.join(DIR, `${job.id}-not-filled.pdf`);
@@ -555,34 +662,60 @@ async function runJob(job, { req, form, format, fileName }) {
   job.status = "done";
   job.step = "Ready";
   audit(req, "report_generated", { target: { type: "form", id: String(form._id), label: form.title }, details: {
-    format: format.name, jamaats: job.jamaats, photos: job.photos || 0, failedPhotos: job.failed || 0, notFilled: job.notFilled, noPhoto: job.noPhoto,
+    format: format.name, ...(period ? { period: job.periodLabel } : {}), jamaats: job.jamaats, photos: job.photos || 0, failedPhotos: job.failed || 0, notFilled: job.notFilled, noPhoto: job.noPhoto,
     pages: job.files.photos ? job.files.photos.pages : 0,
   } });
   // listed on the Generate page (to make the same report again)
   await ReportRun.create({
     owner: req.user.id, by: { email: req.user.email, name: req.user.name || "", role: req.user.role },
-    form: form._id, formTitle: form.title, format: format._id, formatName: format.name, name: fileName || "",
+    form: form._id, formTitle: form.title, format: format._id, formatName: format.name, name: fileName || "", period: period || undefined, periodLabel: job.periodLabel || undefined,
     fileName: job.files.photos ? job.files.photos.name : "", jobId: job.id,
     pages: job.files.photos ? job.files.photos.pages : 0, jamaats: job.jamaats, photos: job.photos || 0,
   }).catch((err) => console.error("report history:", err.message));
 }
+
+/** Places going in the report whose description is missing (only when the format has a Description box). */
+async function missingOf(req, form, format, period) {
+  const box = format.layout.slots.some((sl) => (sl.description || []).length);
+  if (!box) return { box, missing: [] };
+  const { places } = await placesOf(req, form, { period });
+  return {
+    box,
+    missing: places.filter((x) => x.filled && x.missing && x.chosen.length)
+      .map((x) => ({ id: placeId(x), jamiat: x.jamaat.jamiat, jamaat: x.jamaat.name, activity: x.activity ? x.activity.name : "", other: !!(x.activity && x.activity.other) })),
+  };
+}
+
+// Asked when Generate is clicked: the Jamaats (activities) whose description is missing.
+router.post("/check", async (req, res, next) => {
+  try {
+    const b = req.body || {};
+    const form = await findForm(req, b.form);
+    const format = await findFormat(b.format, false);
+    const period = await periodFor(req, form, b.period);
+    const out = await missingOf(req, form, format, period);
+    res.json({ ...out, period, canEdit: ["superadmin", "media"].includes(req.user.role) });
+  } catch (err) { sendFail(err, res, next); }
+});
 
 router.post("/generate", async (req, res, next) => {
   try {
     const b = req.body || {};
     const form = await findForm(req, b.form);
     const format = await findFormat(b.format, true);
+    const period = await periodFor(req, form, b.period);
+    const pp = period && periodFromKey(period);
     // the name the report is downloaded as (typed on the Generate page; empty = "<form title> - report")
     const typed = clean(String(b.name || "").replace(/\.pdf\s*$/i, ""), 120);
     const fileName = typed ? fileSafe(typed) : "";
     sweep();
     const running = [...jobs.values()].find((j) => j.owner === req.user.id && (j.status === "queued" || j.status === "running"));
     if (running) throw new InputError("Your last report is still being made. Wait for it to finish.", 409);
-    const job = { id: crypto.randomBytes(12).toString("hex"), owner: req.user.id, status: "queued", step: "Waiting for another report to finish", done: 0, total: 0, createdAt: Date.now(), formTitle: form.title, formatName: format.name };
+    const job = { id: crypto.randomBytes(12).toString("hex"), owner: req.user.id, status: "queued", step: "Waiting for another report to finish", done: 0, total: 0, createdAt: Date.now(), formTitle: form.title, formatName: format.name, periodLabel: pp ? pp.label : "" };
     jobs.set(job.id, job);
     const user = { ...req.user };
     const fakeReq = { user, ip: req.ip, headers: req.headers, get: req.get.bind(req), originalUrl: req.originalUrl, method: req.method, sessionId: req.sessionId, socket: req.socket };
-    queue = queue.then(() => runJob(job, { req: fakeReq, form, format, fileName }).catch((err) => {
+    queue = queue.then(() => runJob(job, { req: fakeReq, form, format, fileName, period }).catch((err) => {
       job.status = "failed";
       job.error = err && err.expose ? err.message : "The report couldn't be made. Try again.";
       if (!(err && err.expose)) console.error("report failed:", err);
@@ -620,7 +753,7 @@ router.get("/history", async (req, res, next) => {
     const runs = await ReportRun.find(all ? {} : { owner: req.user.id }).sort({ createdAt: -1 }).limit(30).lean();
     // still usable: the form (for this person) and the format
     const [forms, formats] = await Promise.all([
-      Form.find({ _id: { $in: runs.map((r) => r.form) }, stage: { $in: stagesFor(req) }, ...notDeleted() }).select("code fields.type").lean(),
+      Form.find({ _id: { $in: runs.map((r) => r.form) }, stage: { $in: stagesFor(req) }, ...notDeleted() }).select("code fields.type fields.hidden fields.actPhotos").lean(),
       ReportFormat.find({ _id: { $in: runs.map((r) => r.format) }, ...notDeleted() }).select("_id").lean(),
     ]);
     const codeOf = new Map(forms.filter((f) => photoFields(f).length).map((f) => [String(f._id), f.code]));
@@ -631,7 +764,7 @@ router.get("/history", async (req, res, next) => {
         const mine = String(r.owner) === req.user.id;
         return {
           id: F.seal(r._id), at: r.createdAt, formTitle: r.formTitle, formatName: r.formatName,
-          name: r.name || "", fileName: r.fileName || "", pages: r.pages || 0, jamaats: r.jamaats || 0, photos: r.photos || 0,
+          name: r.name || "", fileName: r.fileName || "", period: r.period || "", periodLabel: r.periodLabel || "", pages: r.pages || 0, jamaats: r.jamaats || 0, photos: r.photos || 0,
           ...(all && !mine ? { by: (r.by && (r.by.name || r.by.email)) || "" } : {}),
           form: codeOf.get(String(r.form)) || "", format: fmtOk.has(String(r.format)) ? F.seal(r.format) : "",
           job: mine && j && j.status === "done" ? { id: j.id, files: Object.keys(j.files || {}) } : null,

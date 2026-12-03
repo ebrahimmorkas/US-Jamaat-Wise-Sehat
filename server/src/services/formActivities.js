@@ -5,8 +5,9 @@
 //     activities of the fortnight that has just finished (Weeks 1–2 or 3–4), changing by itself every two weeks.
 // A question can be limited to some categories (none ticked = all).
 //
-// Answers are saved as the choices' text, like the other choose-many questions. A name that appears twice in
-// one list gets "(Category, Week N)" after it so each choice is unique.
+// Answers: one entry per activity (services/forms.readActivities), with the activity's id (its description goes
+// in the report), photos for it, and activities typed by the person ("Other activities"). A name that appears
+// twice in one list gets "(Category, Week N)" after it so each choice is unique.
 const ActivityItem = require("../models/ActivityItem");
 const ActivityCategory = require("../models/ActivityCategory");
 const { notDeleted } = require("../lib/softDelete");
@@ -46,7 +47,7 @@ async function monthActivities(month, cats, weeks = null) {
   const items = await ActivityItem.find(q).select("name category week").lean();
   return items
     .filter((a) => order.has(String(a.category)))
-    .map((a) => ({ name: a.name, categoryId: String(a.category), category: list[order.get(String(a.category))].name, week: a.week || null, order: order.get(String(a.category)) }))
+    .map((a) => ({ id: String(a._id), name: a.name, categoryId: String(a.category), category: list[order.get(String(a.category))].name, week: a.week || null, order: order.get(String(a.category)) }))
     .sort((a, b) => (a.week || 9) - (b.week || 9) || a.order - b.order || a.name.localeCompare(b.name));
 }
 const periodActivities = (period, cats) => monthActivities(period.month, cats, period.weeks);
@@ -62,7 +63,7 @@ function choicesFor(field, all) {
   for (const a of list) { const k = a.name.toLowerCase(); count.set(k, (count.get(k) || 0) + 1); }
   return list.map((a) => ({
     label: count.get(a.name.toLowerCase()) > 1 ? `${a.name} (${a.category}${a.week ? `, Week ${a.week}` : ""})` : a.name,
-    group: groupOf(a), category: a.category, categoryId: a.categoryId, week: a.week,
+    id: a.id, group: groupOf(a), category: a.category, categoryId: a.categoryId, week: a.week,
   }));
 }
 

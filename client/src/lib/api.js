@@ -363,7 +363,7 @@ export const reportFormatDelete = (id) => request(`/api/reports/formats/${enc(id
 export const reportFormatFile = (id) => saveBlob(`/api/reports/formats/${enc(id)}/file`);
 export const reportFormatSample = (id, w, h) => saveBlob(`/api/reports/formats/${enc(id)}/sample?w=${enc(w || "")}&h=${enc(h || "")}`);
 export const reportForms = () => request("/api/reports/forms");
-export const reportPhotos = (code) => request(`/api/reports/forms/${enc(code)}/photos`);
+export const reportPhotos = (code, period) => request(`/api/reports/forms/${enc(code)}/photos${period ? `?period=${enc(period)}` : ""}`);
 export const reportSetCount = (code, count) => request(`/api/reports/forms/${enc(code)}/count`, { method: "PUT", body: { count } });
 export const reportHeading = (code, heading) => request(`/api/reports/forms/${enc(code)}/heading`, { method: "PUT", body: heading });
 export const reportDescription = (code, jamaat, text, lang) => request(`/api/reports/forms/${enc(code)}/description`, { method: "PUT", body: { jamaat, text, lang } });
@@ -371,7 +371,8 @@ export const reportPhotoAdd = (code, jamaat, file, onProgress) => request(`/api/
 export const reportPhotoDelete = (code, id) => request(`/api/reports/forms/${enc(code)}/photos/${enc(id)}`, { method: "DELETE" });
 export const reportPick = (code, jamaat, photos) => request(`/api/reports/forms/${enc(code)}/picks`, { method: "PUT", body: { jamaat, photos } });
 export const reportPhotoFile = (id) => saveBlob(`/api/reports/photos/${enc(id)}/file`);
-export const reportGenerate = (form, format, name) => request("/api/reports/generate", { method: "POST", body: { form, format, name } });
+export const reportGenerate = (form, format, name, period) => request("/api/reports/generate", { method: "POST", body: { form, format, name, period } });
+export const reportCheck = (form, format, period) => request("/api/reports/check", { method: "POST", body: { form, format, period } });
 export const reportJob = (id) => request(`/api/reports/jobs/${enc(id)}`);
 export const reportJobFile = (id, which) => saveBlob(`/api/reports/jobs/${enc(id)}/${which}`);
 export const reportHistory = () => request("/api/reports/history");

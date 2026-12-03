@@ -62,6 +62,7 @@ const TOPICS = {
       "1. Title and description (and a top image if you want), then the Questions. “Show … only for some answers” on a question shows it only when an earlier choice question has the ticked answers.",
       "   **Activities (choose many)**: a dropdown of the activities (Activities page) for the Hijri month the form is created; tick categories to show only those (none = all).",
       "   **Form type → Fortnightly activity report**: one form used again and again; its Activities question lists the activities of the two weeks just finished (during Weeks 3–4: Weeks 1–2; during Weeks 1–2: Weeks 3–4 of the month before) and changes by itself. Everything else works like a normal form.",
+      "   On the Activities question you can also allow **Other activities** (typed one per line, for activities not in the list) and **Photos for each activity** (each activity gets its own upload; in the report each activity is its own place, with its description from the Activities page).",
       "2. **When**: the start and end date and time. **Who can fill**: Personal link (recommended), Sign in with Google, or Anyone with the link.",
       "3. **Emails & reminders**: email templates sent automatically after publishing, only to the Jamaats that haven't filled it.",
       "4. **Create form** (it starts as a Draft) → **Move to Testing** (only form testers can fill it) → **Publish**. **Close now** stops it; **Reopen** opens it again.",
@@ -135,6 +136,7 @@ const TOPICS = {
     text: () => [
       "**Choose photos** (Reports → Choose photos; Media does the same)",
       "Choose the form, type how many photos each Jamaat gets, then tick the photos for each Jamaat (a Jamaat you don't choose for gets its first photos). Type the report's title and date and each Jamaat's description (Lisan ud Dawat or English). Everything saves by itself.",
+      "A form whose Activities question takes photos: each activity is its own card (and place in the report); its description comes from the Activities page by itself. An activity typed under Other activities has none: type it there. A Fortnightly activity report: choose the **Fortnight** first. When you click **Generate**, the Jamaats and activities whose description is missing are listed: type them on Choose photos, or **Generate anyway**.",
     ],
   },
   report_formats: {

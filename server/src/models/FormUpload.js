@@ -21,6 +21,7 @@ const formUploadSchema = new mongoose.Schema(
     response: { type: mongoose.Schema.Types.ObjectId, ref: "FormResponse", default: null, index: true },
     report: { type: Boolean, default: undefined },
     jamaat: { type: mongoose.Schema.Types.ObjectId, ref: "Jamaat", default: undefined },
+    item: { type: String, default: undefined }, // the Jamaat's place it was added to (see ReportPick.item)
     addedBy: { type: new mongoose.Schema({ email: String, name: String, role: String }, { _id: false }), default: undefined },
     reportStatus: { type: String, enum: ["A", "D"], default: undefined },
     reportDeletedAt: Date,

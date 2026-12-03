@@ -60,7 +60,7 @@ const choicesOf = (f) => (f.type === "yes_no" ? ["Yes", "No"] : f.optionsText.sp
 const refOf = (f) => f.key || f.uid;
 const blankField = (type) => ({
   uid: uid(), type, label: "", help: "", placeholder: "", required: false, optionsText: ["select", "multi_select", "radio", "checkbox"].includes(type) ? "Option 1\nOption 2" : "",
-  options: [], min: "", max: type === "rating" ? "5" : "", accept: [], size: { n: "", unit: "MB" }, maxFiles: "1", categories: [],
+  options: [], min: "", max: type === "rating" ? "5" : "", accept: [], size: { n: "", unit: "MB" }, maxFiles: "1", categories: [], allowOther: true, actPhotos: "0", photoNeeded: false,
 });
 // Activities question: its choices from the month's activities (same as the server: a name in two of the
 // shown categories is written "Name (Category)"). acts = GET /api/forms/activity-options.
@@ -85,6 +85,7 @@ function toDraft(f) {
       options: x.options || [], optionsText: (x.options || []).map((o) => o.label).join("\n"),
       min: x.min == null ? "" : String(x.min), max: x.max == null ? "" : String(x.max), accept: x.accept || [], size: sizeIn(x.maxSizeMb),
       maxFiles: x.maxFiles == null ? "1" : String(x.maxFiles), categories: x.categories || [],
+      allowOther: x.allowOther !== false, actPhotos: String(x.actPhotos || 0), photoNeeded: !!x.photoNeeded,
       showIf: x.showIf && x.showIf.field ? { field: x.showIf.field, values: x.showIf.values || [] } : null,
     })),
   };
@@ -100,7 +101,7 @@ function toBody(d) {
       key: f.key, type: f.type, label: f.label, help: f.help, placeholder: f.placeholder, required: f.required,
       options: f.optionsText.split("\n").map((s) => s.trim()).filter(Boolean).map((label) => ({ label, id: (f.options.find((o) => o.label === label) || {}).id })),
       min: numOut(f.min), max: numOut(f.max), accept: f.accept, maxSizeMb: sizeOut(f.size), maxFiles: numOut(f.maxFiles),
-      ...(f.type === "activity" ? { categories: f.categories } : {}),
+      ...(f.type === "activity" ? { categories: f.categories, allowOther: f.allowOther, actPhotos: Number(f.actPhotos) || 0, photoNeeded: Number(f.actPhotos) > 0 && f.photoNeeded } : {}),
       uid: f.key ? undefined : f.uid, // new questions: conditions name them by this
       showIf: f.showIf && f.showIf.field ? f.showIf : null,
     })),
@@ -118,7 +119,11 @@ function previewForm(d, meta, topImage, acts) {
         options: f.optionsText.split("\n").map((s) => s.trim()).filter(Boolean), min: numOut(f.min), max: numOut(f.max), maxFiles: numOut(f.maxFiles) || 1,
         accept: ext, maxMb: kind ? Math.min(sizeOut(f.size) || (kind === "image" && sizeOut(d.imageSize)) || meta.maxMb[kind], meta.maxMb[kind]) : undefined,
         showIf: f.showIf && f.showIf.field ? f.showIf : undefined,
-        ...(f.type === "activity" ? (() => { const c = activityChoices(f, acts); return { options: c.map((o) => o.label), groups: c.map((o) => o.group), period: acts ? `${acts.period.label} (${acts.period.range})` : "" }; })() : {}),
+        ...(f.type === "activity" ? (() => { const c = activityChoices(f, acts); return {
+          options: c.map((o) => o.label), groups: c.map((o) => o.group), period: acts ? `${acts.period.label} (${acts.period.range})` : "",
+          allowOther: f.allowOther, actPhotos: Number(f.actPhotos) || 0, photoNeeded: !!f.photoNeeded,
+          accept: d.imageExt.length ? d.imageExt : meta.extensions.image, maxMb: Math.min(sizeOut(d.imageSize) || meta.maxMb.image, meta.maxMb.image),
+        }; })() : {}),
       };
     }),
   };
@@ -714,8 +719,19 @@ function ActivityPick({ f, acts, isNew, set }) {
           People choose from the activities for <b>{acts.month.label}</b> ({acts.month.range}), the month this form {isNew ? "is created" : "was created"}:{" "}
           <b>{plural(n, "activity", "activities")}</b>{f.categories.length ? " in the ticked categories" : ""} now. Activities added later for that month appear too.
         </>}
-        {!n && " With none, the question is left out of what people must answer."}
+        {!n && (f.allowOther ? " With none, people can still type the activities they did under Other activities." : " With none, the question is left out of what people must answer.")}
       </p>
+      <label className="check"><input type="checkbox" checked={f.allowOther} onChange={(e) => set({ allowOther: e.target.checked })} />
+        {" "}Other activities: people can also type activities that are not in the list (one per line). Their description is left for Media to type on Choose photos.</label>
+      <div className="q-act-photos">
+        <label className="field"><span className="field-label">Photos for each activity</span>
+          <select value={f.actPhotos} onChange={(e) => set({ actPhotos: e.target.value })}>
+            <option value="0">No photos</option>
+            {Array.from({ length: 10 }, (_, k) => k + 1).map((k) => <option key={k} value={k}>Up to {k}</option>)}
+          </select></label>
+        {Number(f.actPhotos) > 0 && <label className="check"><input type="checkbox" checked={f.photoNeeded} onChange={(e) => set({ photoNeeded: e.target.checked })} /> Each activity needs at least one photo</label>}
+      </div>
+      {Number(f.actPhotos) > 0 && <p className="field-hint">Each activity ticked or typed gets its own upload (the photo types and size limit under “Image uploads” below). In the report each activity is its own place: its photos and its description.</p>}
     </div>
   );
 }

@@ -10,7 +10,9 @@ const reportRunSchema = new mongoose.Schema(
     formTitle: String,
     format: { type: mongoose.Schema.Types.ObjectId, ref: "ReportFormat", required: true },
     formatName: String,
-    name: { type: String, default: "" }, // the file name typed on the Generate page ("" = the default)
+    name: { type: String, default: "" },
+    period: { type: String, default: undefined },      // Fortnightly activity report: the fortnight ("1448-06-w12")
+    periodLabel: { type: String, default: undefined }, // the file name typed on the Generate page ("" = the default)
     fileName: String,                    // the report's file name as downloaded
     jobId: String,                       // the files can be downloaded while this job is kept
     pages: Number,

@@ -151,7 +151,7 @@ function startReminders() {
 const isLayout = (f) => !!(F.TYPES[f.type] && F.TYPES[f.type].layout); // headings, information text
 function answerText(v) {
   if (v == null || v === "") return "";
-  if (Array.isArray(v)) return v.map((x) => (x && typeof x === "object" ? x.name || "" : String(x))).filter(Boolean).join(", ");
+  if (Array.isArray(v)) return v.map((x) => (x && typeof x === "object" ? `${x.name || ""}${x.photos && x.photos.length ? ` (${x.photos.length} photo${x.photos.length === 1 ? "" : "s"})` : ""}` : String(x))).filter(Boolean).join(", ");
   if (typeof v === "object") return v.name || JSON.stringify(v);
   return String(v);
 }

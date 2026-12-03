@@ -137,6 +137,11 @@ function parseField(f, i, old) {
     // Limit to some categories of the Activities module (ids; none = every category).
     const ids = (Array.isArray(f.categories) ? f.categories : []).map(String).filter((x) => /^[a-f0-9]{24}$/i.test(x));
     out.categories = ids.length ? [...new Set(ids)] : undefined;
+    out.allowOther = f.allowOther !== false; // "Other activities" (typed, one per line)
+    const ph = f.actPhotos === "" || f.actPhotos == null ? 0 : Number(f.actPhotos);
+    if (!Number.isInteger(ph) || ph < 0 || ph > LIMITS.files) throw new InputError(`${name}: photos for each activity must be 0 to ${LIMITS.files}.`);
+    out.actPhotos = ph;
+    out.photoNeeded = ph > 0 && !!f.photoNeeded;
   }
   if (f.type === "rating") {
     const stars = numOrNull(f.max, `${name}: number of stars`) || 5;
@@ -382,8 +387,9 @@ async function checkAnswers(form, input, files, previous = {}, activityChoices =
     const fail = (m) => { problems[f.key] = m; };
     if (typeof v === "string") v = f.type === "long_text" ? clean(v, 20000) : oneLine(v, 20000);
     if (isEmpty(v) || (f.type === "rating" && (v === 0 || v === "0"))) {
-      // An activity question with no activities this month can't be answered, so it isn't required then.
-      const nothingToChoose = f.type === "activity" && !(activityChoices.get(f.key) || []).length;
+      // An activity question with no activities this month (and no "Other activities") can't be answered, so it
+      // isn't required then.
+      const nothingToChoose = f.type === "activity" && !(activityChoices.get(f.key) || []).length && f.allowOther === false;
       if (f.required && !nothingToChoose) fail("This question needs an answer.");
       continue;
     }
@@ -447,15 +453,13 @@ async function checkAnswers(form, input, files, previous = {}, activityChoices =
         break;
       }
       case "activity": {
-        const list = Array.isArray(v) ? [...new Set(v.map(String))] : null;
-        // An activity chosen in an earlier send stays valid even if it was renamed / deleted since.
-        const before = Array.isArray(previous[f.key]) ? previous[f.key].map(String) : [];
-        const labels = [...(activityChoices.get(f.key) || []).map((o) => o.label), ...before.filter((x) => !(activityChoices.get(f.key) || []).some((o) => o.label === x))];
-        if (!list || list.some((x) => !labels.includes(x))) { fail("Choose from the activities in the list."); break; }
-        if (f.required && !list.length) { fail("Choose at least one."); break; }
-        if (f.min != null && list.length < f.min) fail(`Choose at least ${f.min}.`);
-        else if (f.max != null && list.length > f.max) fail(`Choose at most ${f.max}.`);
-        else answers[f.key] = labels.filter((l) => list.includes(l));
+        try {
+          const list = await readActivities(f, v, activityChoices.get(f.key) || [], activityEntries(previous[f.key]), files);
+          if (f.required && !list.length) fail("Choose at least one activity.");
+          else if (f.min != null && list.length < f.min) fail(`Choose at least ${f.min} activities.`);
+          else if (f.max != null && list.length > f.max) fail(`Choose at most ${f.max} activities.`);
+          else answers[f.key] = list;
+        } catch (err) { fail(err.message); }
         break;
       }
       case "yes_no":
@@ -481,10 +485,82 @@ async function checkAnswers(form, input, files, previous = {}, activityChoices =
   return { answers, problems };
 }
 
+// ---------- Activities question answers ----------
+// Saved as one entry per activity: { k, name, act?, category?, week?, other?, photos: [files] }
+//   k = a short key of its own (kept while the response is changed: Media's photos / description for it);
+//   act = the Activities module's activity (its description goes in the report); other = typed by the person.
+// Answers from before (a list of names) are read as entries without key or photos.
+const MAX_OTHER = 20;
+const actKey = () => crypto.randomBytes(4).toString("hex");
+function activityEntries(v) {
+  if (!Array.isArray(v)) return [];
+  return v.map((x) => (typeof x === "string" ? { name: x, photos: [] } : x && typeof x === "object" && x.name ? { ...x, photos: Array.isArray(x.photos) ? x.photos : [] } : null)).filter(Boolean);
+}
+/**
+ * The person's activities: v = [{ k?, name, other?, photos?: [{ id, token? }] }] (or names, as before).
+ * Listed ones must be among the choices (or chosen in an earlier send); others are typed names.
+ */
+async function readActivities(f, v, choices, before, files) {
+  if (!Array.isArray(v)) throw new Error("Choose from the activities in the list.");
+  const items = v.map((x) => (typeof x === "string" ? { name: x } : x && typeof x === "object" ? x : null));
+  if (items.some((x) => !x)) throw new Error("Choose from the activities in the list.");
+  const byLabel = new Map(choices.map((c) => [c.label, c]));
+  const prevByName = new Map(before.filter((e) => !e.other).map((e) => [e.name, e]));
+  const prevKeys = new Map(before.filter((e) => e.k).map((e) => [e.k, e]));
+  const listed = [];
+  const typed = [];
+  const seen = new Set();
+  for (const x of items) {
+    const other = !!x.other;
+    const name = oneLine(x.name, 150);
+    if (!name) { if (other) continue; throw new Error("Choose from the activities in the list."); }
+    const id = `${other ? "o" : "l"}:${name.toLowerCase()}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    let e;
+    if (other) {
+      if (f.allowOther === false) throw new Error("Choose from the activities in the list.");
+      e = { name, other: true };
+    } else {
+      const c = byLabel.get(name);
+      const p = prevByName.get(name); // chosen before: stays valid even if renamed / deleted since
+      if (!c && !p) throw new Error(`“${name}” is not in the list of activities. Choose again (or type it under Other activities).`);
+      e = c ? { name, act: c.id, category: c.category, week: c.week || null } : { name, act: p.act, category: p.category, week: p.week || null };
+    }
+    const keep = typeof x.k === "string" && prevKeys.get(x.k);
+    const same = keep && keep.name.toLowerCase() === name.toLowerCase() && !!keep.other === other;
+    const prevSame = before.find((b) => b.k && b.name.toLowerCase() === name.toLowerCase() && !!b.other === other);
+    e.k = same ? x.k : prevSame ? prevSame.k : actKey();
+    const pics = Array.isArray(x.photos) ? x.photos : [];
+    if (f.actPhotos > 0) {
+      if (pics.length > f.actPhotos) throw new Error(`“${name}”: at most ${f.actPhotos} photo${f.actPhotos === 1 ? "" : "s"}.`);
+      e.photos = pics.length ? await files(f, pics) : [];
+      if (f.photoNeeded && !e.photos.length) throw new Error(`Add a photo for “${name}”.`);
+    } else e.photos = [];
+    (other ? typed : listed).push(e);
+  }
+  if (typed.length > MAX_OTHER) throw new Error(`At most ${MAX_OTHER} other activities.`);
+  const order = new Map(choices.map((c, i) => [c.label, i]));
+  listed.sort((a, b) => (order.has(a.name) ? order.get(a.name) : 1e6) - (order.has(b.name) ? order.get(b.name) : 1e6));
+  return [...listed, ...typed];
+}
+/** Every upload an answer set refers to (file questions and the photos of activities). */
+function uploadsIn(answers) {
+  const out = [];
+  for (const v of Object.values(answers || {})) {
+    if (!Array.isArray(v)) continue;
+    for (const x of v) {
+      if (x && x.upload) out.push(x.upload);
+      if (x && Array.isArray(x.photos)) for (const p of x.photos) if (p && p.upload) out.push(p.upload);
+    }
+  }
+  return out;
+}
+
 // ---------- Uploads ----------
 /** Extensions and size limit (bytes) for an upload question. */
 function uploadRules(form, field) {
-  const kind = TYPES[field.type].upload;
+  const kind = TYPES[field.type].upload || "image"; // an Activities question's photos: the form's photo rules
   const all = config.forms.extensions[kind];
   let ext = field.accept && field.accept.length ? field.accept : kind === "image" && form.imageExt && form.imageExt.length ? form.imageExt : all;
   ext = ext.filter((e) => all.includes(e)); // a later .env change can only narrow it
@@ -532,7 +608,7 @@ function checkUpload(buffer, fileName, rules) {
 const hash = (s) => crypto.createHash("sha256").update(String(s)).digest("hex");
 const randomKey = () => crypto.randomBytes(24).toString("base64url");
 
-module.exports = {
+module.exports = { activityEntries, uploadsIn,
   TYPES, LIMITS, CONDITION_SOURCES, shownKeys, meta, parseForm, readyProblems, stateOf,
   personalToken, readToken, formLink, personalLink, emailKeyOf, simpleEmail, newCode, isCode, seal, unseal,
   checkAnswers, uploadRules, checkUpload, hash, randomKey,

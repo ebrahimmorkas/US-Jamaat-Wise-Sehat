@@ -50,6 +50,39 @@ export const phoneOk = (v) => { const s = phoneValue(v); const ph = s && parsePh
 
 // part: "all" (default), "head" = top image + name + description only, "questions" = the questions only
 // (the fill page puts Jamiat, Jamaat and email between the two).
+// ---- Activities question ----
+// In the browser its answer is { picked: [names from the list], other: "typed, one per line", photos: { <item>: files },
+// keys: { <item>: k } } (an item = "l:<name>" for a listed activity, "o:<name>" for a typed one). Saved answers
+// (a list of entries, or of names) are read into it.
+const itemId = (name, other) => (other ? `o:${String(name).trim().toLowerCase()}` : `l:${name}`);
+export function actState(v) {
+  if (v && !Array.isArray(v) && typeof v === "object") return { picked: v.picked || [], other: v.other || "", photos: v.photos || {}, keys: v.keys || {} };
+  const st = { picked: [], other: "", photos: {}, keys: {} };
+  const others = [];
+  for (const x of Array.isArray(v) ? v : []) {
+    const e = typeof x === "string" ? { name: x } : x;
+    if (!e || !e.name) continue;
+    const id = itemId(e.name, e.other);
+    if (e.other) others.push(e.name); else st.picked.push(e.name);
+    if (e.k) st.keys[id] = e.k;
+    if (e.photos && e.photos.length) st.photos[id] = e.photos;
+  }
+  st.other = others.join("\n");
+  return st;
+}
+/** The activities in order: the ones ticked, then the typed ones (one per line, no repeats). */
+export function actItems(st) {
+  const out = st.picked.map((name) => ({ id: itemId(name, false), name, other: false }));
+  const seen = new Set();
+  for (const line of String(st.other || "").split("\n")) {
+    const name = line.replace(/\s+/g, " ").trim();
+    if (!name || seen.has(name.toLowerCase())) continue;
+    seen.add(name.toLowerCase());
+    out.push({ id: itemId(name, true), name, other: true });
+  }
+  return out;
+}
+
 export default function FormView({ form, values, onChange, problems = {}, onUpload, onRemoveFile, preview, locked, part = "all" }) {
   let n = 0;
   const shown = shownKeys(form.fields, values || {});
@@ -99,7 +132,8 @@ function hintOf(f) {
   if (t === "number") return f.min != null && f.max != null ? `Enter a number from ${f.min} to ${f.max}` : f.min != null ? `Enter a number of ${f.min} or more` : f.max != null ? `Enter a number up to ${f.max}` : "";
   if (t === "activity") {
     const n = f.min != null && f.max != null ? `Choose ${f.min} to ${f.max}` : f.min != null ? `Choose at least ${f.min}` : f.max != null ? `Choose up to ${f.max}` : "";
-    return [f.period ? `Activities of ${f.period}` : "", (f.options || []).length ? n : ""].filter(Boolean).join(" · ");
+    const ph = f.actPhotos > 0 ? `Photos: up to ${f.actPhotos} for each activity${f.photoNeeded ? " (at least one)" : ""} · ${(f.accept || []).map((e) => e.toUpperCase()).join(", ")} · up to ${f.maxMb} MB each` : "";
+    return [f.period ? `Activities of ${f.period}` : "", n, ph].filter(Boolean).join(" · ");
   }
   if (t === "checkbox" || t === "multi_select") return f.min != null && f.max != null ? `Choose ${f.min} to ${f.max}` : f.min != null ? `Choose at least ${f.min}` : f.max != null ? `Choose up to ${f.max}` : "";
   if (t === "short_text" || t === "long_text") return f.min != null && f.max != null ? `Write ${f.min} to ${f.max} characters` : f.min != null ? `Write at least ${f.min} characters` : f.max != null ? `Up to ${f.max} characters` : "";
@@ -131,9 +165,7 @@ function Input({ f, value, set, id, preview, onUpload, onRemoveFile }) {
     case "multi_select":
       return <div className="fv-multi"><MultiSelect label="" noun="choice" options={f.options.map((o) => ({ value: o, label: o }))} selected={Array.isArray(value) ? value : []} onChange={set} /></div>;
     case "activity":
-      // The activities of the form's month, under their category (searchable).
-      if (!(f.options || []).length) return <p className="fv-empty muted">No activities have been added for {f.period ? f.period.replace(/ \(.*\)$/, "") : "this month"} yet.</p>;
-      return <div className="fv-multi"><MultiSelect label="" noun="activity" nounPlural="activities" options={f.options.map((o, i) => ({ value: o, label: o, group: (f.groups || [])[i] || "" }))} selected={Array.isArray(value) ? value : []} onChange={set} /></div>;
+      return <ActivityInput f={f} value={value} set={set} preview={preview} onUpload={onUpload} onRemoveFile={onRemoveFile} />;
     case "radio":
       return (
         <div className="fv-choices">
@@ -220,6 +252,38 @@ function AutoArea({ value, max, placeholder, onChange }) {
     <div className="fv-area">
       <textarea ref={ref} className="input fv-input" rows={3} maxLength={max} value={value} placeholder={placeholder || ""} onChange={(e) => onChange(e.target.value)} />
       <span className="fv-count">{String(value).length} / {max}</span>
+    </div>
+  );
+}
+
+// The activities of the form's month / fortnight under their week and category (searchable), "Other activities"
+// typed one per line, and photos for each activity.
+function ActivityInput({ f, value, set, preview, onUpload, onRemoveFile }) {
+  const st = actState(value);
+  const items = actItems(st);
+  const photoField = { ...f, type: "image", maxFiles: f.actPhotos };
+  return (
+    <div className="fv-act">
+      {(f.options || []).length
+        ? <div className="fv-multi"><MultiSelect label="" noun="activity" nounPlural="activities" options={f.options.map((o, i) => ({ value: o, label: o, group: (f.groups || [])[i] || "" }))} selected={st.picked} onChange={(picked) => set({ ...st, picked })} /></div>
+        : <p className="fv-empty muted">No activities have been added for {f.period ? f.period.replace(/ \(.*\)$/, "") : "this month"} yet.</p>}
+      {f.allowOther !== false && (
+        <label className="fv-act-other">
+          <span className="fv-act-other-label">Other activities, not in the list (one per line)</span>
+          <textarea className="input fv-input" dir="auto" rows={2} value={st.other} placeholder={"e.g.\nChess\nCarrom"} onChange={(e) => set({ ...st, other: e.target.value })} />
+        </label>
+      )}
+      {f.actPhotos > 0 && items.length > 0 && (
+        <div className="fv-act-items">
+          {items.map((it) => (
+            <div key={it.id} className="fv-act-item">
+              <div className="fv-act-name" dir="auto"><b>{it.name}</b>{it.other && <span className="pill warn">Other</span>}
+                <span className="muted">{f.photoNeeded ? " · photos (at least one)" : " · photos"}</span></div>
+              <Files f={photoField} list={st.photos[it.id] || []} preview={preview} onUpload={(_, file) => onUpload(f, file, it.id)} onRemove={(item) => onRemoveFile(f, item, it.id)} />
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

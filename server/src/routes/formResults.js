@@ -274,6 +274,7 @@ router.post("/:code/remind", async (req, res, next) => {
 /** An answer as text for Excel. */
 function cellText(v, col) {
   if (v == null || v === "") return "";
+  if (Array.isArray(v) && col.type === "activity") return v.map((x) => (typeof x === "string" ? x : `${x.name}${x.other ? " (other)" : ""}${x.photos && x.photos.length ? ` (${x.photos.length} photo${x.photos.length === 1 ? "" : "s"})` : ""}`)).join(", ");
   if (Array.isArray(v)) return v.map((x) => (x && typeof x === "object" ? x.name : x)).join(", ");
   if (col.type === "rating") return `${v} / ${col.max || 5}`;
   return v;
@@ -355,6 +356,11 @@ router.get("/:code/excel", async (req, res, next) => {
       for (const c of cols) {
         const v = r.answers[c.key];
         if (!Array.isArray(v) || !v.length || typeof v[0] !== "object") continue;
+        if (c.type === "activity") { // each activity, then its photos' links
+          const lines = v.map((x) => [`${x.name}${x.other ? " (other)" : ""}`, ...(x.photos || []).map((ph) => `  ${ph.name}: ${ph.url}`)].join("\n"));
+          row.getCell(c.key).value = lines.join("\n");
+          continue;
+        }
         const cell = row.getCell(c.key);
         if (v.length === 1 && v[0].url) cell.value = { text: v[0].name || "file", hyperlink: v[0].url };
         else cell.value = v.map((x) => `${x.name}: ${x.url}`).join("\n");

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import FormView, { fmtWhen, myZone, phoneOk, phoneValue, shownKeys } from "./components/FormView";
+import FormView, { fmtWhen, myZone, phoneOk, phoneValue, shownKeys, actState, actItems } from "./components/FormView";
 import LoginPage from "./components/LoginPage";
 import { CheckIcon, ChevronLeft, ClockIcon, InfoIcon, LockIcon, MoonIcon, SunIcon, UsersIcon, WarnIcon } from "./components/Icons";
 import { fillGet, fillSubmit, fillUpload, isServerStarting } from "./lib/api";
@@ -76,14 +76,20 @@ export default function FormFillPage({ id, theme, onToggleTheme }) {
     });
   };
 
-  const onUpload = async (f, file) => {
+  // A question's file list; `item` = one activity of an Activities question (its photos).
+  const withList = (s, key, item, fn) => {
+    if (!item) return { ...s, [key]: fn(s[key] || []) };
+    const st = actState(s[key]);
+    return { ...s, [key]: { ...st, photos: { ...st.photos, [item]: fn(st.photos[item] || []) } } };
+  };
+  const onUpload = async (f, file, item) => {
     const tmp = `tmp-${Math.random().toString(36).slice(2)}`;
-    const preview = f.type === "image" || f.type === "video" ? URL.createObjectURL(file) : "";
-    const patch = (fn) => setValues((s) => ({ ...s, [f.key]: (s[f.key] || []).map((x) => (x.tmp === tmp ? fn(x) : x)) }));
+    const preview = f.type === "image" || f.type === "video" || item ? URL.createObjectURL(file) : "";
+    const patch = (fn) => setValues((s) => withList(s, f.key, item, (l) => l.map((x) => (x.tmp === tmp ? fn(x) : x))));
     const ext = (/\.([a-z0-9]+)$/i.exec(file.name) || [])[1];
     const bad = !ext || !(f.accept || []).includes(ext.toLowerCase()) ? `This type of file isn't allowed here (${(f.accept || []).join(", ")}).`
       : file.size > f.maxMb * 1024 * 1024 ? `Too large: the limit is ${f.maxMb} MB.` : "";
-    setValues((s) => ({ ...s, [f.key]: [...(s[f.key] || []), { tmp, name: file.name, size: file.size, preview, progress: bad ? null : 0, error: bad }] }));
+    setValues((s) => withList(s, f.key, item, (l) => [...l, { tmp, name: file.name, size: file.size, preview, progress: bad ? null : 0, error: bad }]));
     if (bad) return;
     uploads.current += 1;
     try {
@@ -93,9 +99,9 @@ export default function FormFillPage({ id, theme, onToggleTheme }) {
       patch((x) => ({ ...x, error: err.message, progress: null }));
     } finally { uploads.current -= 1; }
   };
-  const onRemoveFile = (f, item) => {
-    if (item.preview) URL.revokeObjectURL(item.preview);
-    setValues((s) => ({ ...s, [f.key]: (s[f.key] || []).filter((x) => x !== item) }));
+  const onRemoveFile = (f, file, item) => {
+    if (file.preview) URL.revokeObjectURL(file.preview);
+    setValues((s) => withList(s, f.key, item, (l) => l.filter((x) => x !== file)));
   };
 
   const submit = async (e) => {
@@ -109,6 +115,19 @@ export default function FormFillPage({ id, theme, onToggleTheme }) {
       if (!shown.has(f.key)) continue;
       const v = values[f.key];
       if (["heading", "paragraph"].includes(f.type)) continue;
+      if (f.type === "activity") {
+        const st = actState(v);
+        const items = actItems(st);
+        const pics = (it) => (st.photos[it.id] || []);
+        const bad = items.find((it) => pics(it).some((x) => x.error));
+        const noPic = f.actPhotos > 0 && f.photoNeeded ? items.find((it) => !pics(it).some((x) => x.id)) : null;
+        if (bad) p[f.key] = `Remove the photo that couldn't be uploaded (${bad.name}).`;
+        else if (f.required && !items.length) p[f.key] = "Choose at least one activity.";
+        else if (noPic) p[f.key] = `Add a photo for “${noPic.name}”.`;
+        else if (f.min != null && items.length < f.min) p[f.key] = `Choose at least ${f.min} activities.`;
+        else if (f.max != null && items.length > f.max) p[f.key] = `Choose at most ${f.max} activities.`;
+        continue;
+      }
       const empty = v == null || v === "" || (Array.isArray(v) && !v.length) || (f.type === "phone" && !phoneValue(v));
       if (Array.isArray(v) && v.some((x) => x.error)) p[f.key] = "Remove the file that couldn't be uploaded.";
       else if (f.required && empty) p[f.key] = "This question needs an answer.";
@@ -132,6 +151,17 @@ export default function FormFillPage({ id, theme, onToggleTheme }) {
       const v = values[f.key];
       if (v == null || v === "" || !shown.has(f.key)) continue;
       if (f.type === "phone") { const ph = phoneValue(v); if (ph) answers[f.key] = ph; continue; }
+      if (f.type === "activity") {
+        const st = actState(v);
+        const items = actItems(st);
+        if (items.length) {
+          answers[f.key] = items.map((it) => ({
+            ...(st.keys[it.id] ? { k: st.keys[it.id] } : {}), name: it.name, ...(it.other ? { other: true } : {}),
+            photos: (f.actPhotos > 0 ? st.photos[it.id] || [] : []).filter((x) => x.id).map((x) => (x.token ? { id: x.id, token: x.token } : { id: x.id })),
+          }));
+        }
+        continue;
+      }
       answers[f.key] = Array.isArray(v) && ["image", "video", "file"].includes(f.type) ? v.map((x) => (x.token ? { id: x.id, token: x.token } : { id: x.id })) : v;
     }
     setBusy(true); setError("");

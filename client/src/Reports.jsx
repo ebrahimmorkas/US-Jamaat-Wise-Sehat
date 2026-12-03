@@ -5,7 +5,7 @@ import { confirmDialog } from "./components/ConfirmDialog";
 import { ImageIcon, ReportIcon, FormIcon } from "./components/Icons";
 import {
   AuthError, isServerStarting, reportFormats, reportFormatAdd, reportFormatSave, reportFormatReplace, reportFormatDelete,
-  reportFormatFile, reportFormatSample, reportForms, reportPhotos, reportSetCount, reportPick, reportPhotoFile, reportHeading, reportDescription, reportPhotoAdd, reportPhotoDelete,
+  reportFormatFile, reportFormatSample, reportForms, reportPhotos, reportCheck, reportSetCount, reportPick, reportPhotoFile, reportHeading, reportDescription, reportPhotoAdd, reportPhotoDelete,
   reportGenerate, reportJob, reportJobFile, reportHistory,
 } from "./lib/api";
 import { lower, plural } from "./lib/helpers";
@@ -66,6 +66,9 @@ export default function Reports({ embedded, nav, page, only, user, onSignOut, on
   const reloadFormats = useCallback(() => reportFormats().then((b) => setFormats(b.formats)).catch((e) => failRef.current(e)), []);
 
   const go = (k) => { setTab(k); setMsg(null); };
+  // Generate -> Choose photos (descriptions missing): that form and fortnight, the missing ones shown
+  const [jump, setJump] = useState(null);
+  const toPhotos = tabs.includes("photos") ? (code, period) => { setJump({ code, period, n: Date.now() }); go("photos"); window.scrollTo({ top: 0, behavior: "smooth" }); } : null;
   const body = (
     <div className="rp-page">
       <section className="page-head"><div className="page-title"><h1>{only ? TAB_LABEL[only] : "Reports"}</h1>
@@ -77,8 +80,8 @@ export default function Reports({ embedded, nav, page, only, user, onSignOut, on
       )}
       <Notice type={msg && msg.type} text={msg && msg.text} onClose={() => setMsg(null)} />
       {!forms || !formats ? <div className="panel em-loading">{loadMsg}</div> : <>
-        {tab === "generate" && <Generate forms={forms} formats={formats} role={role} fail={fail} />}
-        {tab === "photos" && <ChoosePhotos forms={forms} fail={fail} setMsg={setMsg} onCount={load} />}
+        {tab === "generate" && <Generate forms={forms} formats={formats} role={role} fail={fail} toPhotos={toPhotos} />}
+        {tab === "photos" && <ChoosePhotos key={jump ? jump.n : 0} jump={jump} forms={forms} fail={fail} setMsg={setMsg} onCount={load} />}
         {tab === "formats" && <Formats formats={formats} reload={reloadFormats} maxMb={maxMb} fail={fail} setMsg={setMsg} />}
       </>}
     </div>
@@ -96,7 +99,7 @@ export default function Reports({ embedded, nav, page, only, user, onSignOut, on
 const formLabel = (f) => `${f.title}${f.status === "testing" ? " (Testing)" : f.state && f.state !== "open" ? ` (${STATE[f.state] || f.state})` : ""}`;
 
 // ---------- Generate ----------
-function Generate({ forms, formats, role, fail }) {
+function Generate({ forms, formats, role, fail, toPhotos }) {
   const [form, setForm] = useState(forms.length === 1 ? forms[0].code : "");
   const [format, setFormat] = useState(formats.length === 1 ? formats[0].id : "");
   const [job, setJob] = useState(null);
@@ -109,6 +112,11 @@ function Generate({ forms, formats, role, fail }) {
   const defaultName = fm ? `${fm.title} – Report – ${new Date().toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}` : "";
   const fileName = typed ? name : defaultName;
   const media = role === "media";
+  // Fortnightly activity report: which fortnight (default: the newest with responses)
+  const [period, setPeriod] = useState("");
+  const periods = fm && fm.kind === "fortnightly" ? fm.periods || [] : [];
+  const per = periods.some((x) => x.key === period) ? period : periods.length ? periods[0].key : "";
+  const [missing, setMissing] = useState(null); // { list, canEdit } when descriptions are missing
 
   // reports generated earlier (listed below, to download again while kept or make again)
   const [history, setHistory] = useState(null);
@@ -123,11 +131,19 @@ function Generate({ forms, formats, role, fail }) {
     return () => clearTimeout(t);
   }, [job, running, fail, loadHistory]);
 
-  const run = async (f, fm, n) => {
-    setBusy(true);
-    try { setJob((await reportGenerate(f, fm, n)).job); } catch (e) { fail(e); } finally { setBusy(false); }
+  const run = async (f, fm, n, pd) => {
+    setBusy(true); setMissing(null);
+    try { setJob((await reportGenerate(f, fm, n, pd)).job); } catch (e) { fail(e); } finally { setBusy(false); }
   };
-  const start = () => run(form, format, fileName.trim() || defaultName);
+  // First: are descriptions missing (an activity typed under "Other", or one without a description)? Then ask.
+  const start = async () => {
+    setBusy(true); setMissing(null);
+    let c;
+    try { c = await reportCheck(form, format, per); } catch (e) { setBusy(false); return fail(e); }
+    setBusy(false);
+    if (c.missing && c.missing.length) return setMissing({ list: c.missing, canEdit: c.canEdit, period: c.period });
+    run(form, format, fileName.trim() || defaultName, per);
+  };
   const save = async (which, id = job.id) => { try { await reportJobFile(id, which); } catch (e) { fail(e); } };
   // the same report again: same form, format and file name
   const [extraFmt, setExtraFmt] = useState(null); // a format chosen from the list below that the menu can't name
@@ -139,7 +155,8 @@ function Generate({ forms, formats, role, fail }) {
     setTyped(!!h.name); setName(h.name);
     const f = forms.find((x) => x.code === h.form);
     const dflt = f ? `${f.title} – Report – ${new Date().toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}` : "";
-    run(h.form, h.format, h.name || dflt);
+    if (h.period) setPeriod(h.period);
+    run(h.form, h.format, h.name || dflt, h.period || "");
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
@@ -148,18 +165,25 @@ function Generate({ forms, formats, role, fail }) {
     <section className="panel rp-gen">
       <div className="rp-gen-row">
         <label className="field rp-field"><span className="field-label">Form</span>
-          <select className="input" value={form} onChange={(e) => { setForm(e.target.value); setJob(null); setTyped(false); setName(""); }} disabled={running}>
+          <select className="input" value={form} onChange={(e) => { setForm(e.target.value); setJob(null); setTyped(false); setName(""); setPeriod(""); setMissing(null); }} disabled={running}>
             <option value="">Choose a form…</option>
             {forms.map((f) => <option key={f.code} value={f.code}>{formLabel(f)}</option>)}
           </select>
         </label>
         <label className="field rp-field"><span className="field-label">Format</span>
-          <select className="input" value={format} onChange={(e) => { setFormat(e.target.value); setJob(null); }} disabled={running || !formats.length}>
+          <select className="input" value={format} onChange={(e) => { setFormat(e.target.value); setJob(null); setMissing(null); }} disabled={running || !formats.length}>
             <option value="">{formats.length ? "Choose a format…" : "No format yet"}</option>
             {formats.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
             {extraFmt && extraFmt.id === format && <option value={extraFmt.id}>{extraFmt.name}</option>}
           </select>
         </label>
+        {periods.length > 0 && (
+          <label className="field rp-field"><span className="field-label">Fortnight</span>
+            <select className="input" value={per} onChange={(e) => { setPeriod(e.target.value); setJob(null); setMissing(null); }} disabled={running}>
+              {periods.map((x) => <option key={x.key} value={x.key}>{x.label} ({x.range})</option>)}
+            </select>
+          </label>
+        )}
         <button type="button" className="btn btn-primary rp-go" disabled={!form || !format || running || busy} onClick={start}>
           {busy || running ? "Generating…" : "Generate"}
         </button>
@@ -174,11 +198,31 @@ function Generate({ forms, formats, role, fail }) {
         </label>
       )}
       {!formats.length && <p className="field-hint">{role === "superadmin" || media ? "Upload a format first (Formats)." : "No report format has been uploaded yet."}</p>}
-      {fmt && <p className="field-hint rp-fmt-sum">{fmt.summary}{fm ? ` Photos per Jamaat for this form: ${fm.photosPerJamaat}${fm.photosPerJamaat > fmt.photos ? ` (the format has ${fmt.photos} — extra photos are left out)` : ""}.` : ""}</p>}
+      {fmt && <p className="field-hint rp-fmt-sum">{fmt.summary}{fm ? ` Photos per ${fm.byActivity ? "activity" : "Jamaat"} for this form: ${fm.photosPerJamaat}${fm.photosPerJamaat > fmt.photos ? ` (the format has ${fmt.photos} — extra photos are left out)` : ""}.` : ""}</p>}
       {fmt && (role === "superadmin" || media) && missingWords(fmt).length > 0 && (
         <p className="field-hint rp-warn">This format has no {missingWords(fmt).join(", ")}, so the {missingWords(fmt).map((w) => w.toLowerCase()).join(" / ")} typed on Choose photos {missingWords(fmt).length === 1 ? "is" : "are"} not printed. To print {missingWords(fmt).length === 1 ? "it" : "them"}, type the word{missingWords(fmt).length === 1 ? "" : "s"} {missingWords(fmt).join(", ")} in the format PDF and upload it again (Formats, Replace PDF).</p>
       )}
       {role === "jc" && <p className="field-hint">Only your Jamaats are in the report.</p>}
+      {fm && fm.byActivity && <p className="field-hint">Each activity a Jamaat did is its own place in the report: its photos, and its description from the Activities module (Media types it on Choose photos for an activity that isn't in the list).</p>}
+      {fm && fm.kind === "fortnightly" && !periods.length && <p className="field-hint">No responses yet for this fortnightly report.</p>}
+
+      {missing && (
+        <div className="rp-missing" role="alert">
+          <b>Descriptions are missing for {plural(missing.list.length, "place")} in this report.</b>
+          <p className="field-hint">Their Description box will be empty. {missing.canEdit ? "Type them on Choose photos, or generate anyway." : "Media can type them on Choose photos. You can generate anyway."}</p>
+          <ul className="rp-missing-list">
+            {missing.list.slice(0, 50).map((x) => (
+              <li key={x.id}><span className="rp-jt">{x.jamiat}</span> {x.jamaat}{x.activity ? <> · <span dir="auto">{x.activity}</span>{x.other ? <span className="pill warn">Other</span> : <span className="muted"> (no description in Activities)</span>}</> : null}</li>
+            ))}
+            {missing.list.length > 50 && <li className="muted">and {missing.list.length - 50} more</li>}
+          </ul>
+          <div className="rp-missing-act">
+            {missing.canEdit && toPhotos && <button type="button" className="btn btn-primary" onClick={() => toPhotos(form, missing.period)}>Type them on Choose photos</button>}
+            <button type="button" className="btn btn-ghost" onClick={() => run(form, format, fileName.trim() || defaultName, per)}>Generate anyway</button>
+            <button type="button" className="btn btn-ghost" onClick={() => setMissing(null)}>Cancel</button>
+          </div>
+        </div>
+      )}
 
       {job && (
         <div className={`rp-job rp-job-${job.status}`} aria-live="polite">
@@ -190,10 +234,11 @@ function Generate({ forms, formats, role, fail }) {
           </>}
           {job.status === "failed" && <Notice type="error" text={job.error} />}
           {job.status === "done" && <>
-            <div className="rp-done-title">Report ready: {job.form}</div>
+            <div className="rp-done-title">Report ready: {job.form}{job.period ? ` · ${job.period}` : ""}</div>
             <ul className="rp-facts">
-              <li>{plural(job.jamaats, "Jamaat")} · {plural(job.photos, "photo")}{job.files.photos ? ` · ${plural(job.files.photos.pages, "page")}` : ""}</li>
+              <li>{fm && fm.byActivity ? plural(job.jamaats, "place") : plural(job.jamaats, "Jamaat")} · {plural(job.photos, "photo")}{job.files.photos ? ` · ${plural(job.files.photos.pages, "page")}` : ""}</li>
               {job.notFilled != null && <li>{plural(job.notFilled, "Jamaat")} not filled{job.noPhoto ? ` · ${plural(job.noPhoto, "Jamaat")} filled without a photo` : ""}</li>}
+              {job.missing > 0 && <li className="rp-warn">{plural(job.missing, "place")} printed without a description.</li>}
               {job.failed > 0 && <li className="rp-warn">{plural(job.failed, "photo")} couldn't be loaded and {job.failed === 1 ? "was" : "were"} left out. Generate again to retry.</li>}
             </ul>
             <div className="rp-dl">
@@ -217,7 +262,7 @@ function Generate({ forms, formats, role, fail }) {
                 <li key={h.id} className="rp-hist-item">
                   <div className="rp-hist-main">
                     <b className="rp-hist-name">{h.fileName || `${h.formTitle} (no photos)`}</b>
-                    <span className="rp-hist-meta">{h.formTitle} · {h.formatName} · {fmtAt(h.at)}{h.pages ? ` · ${plural(h.pages, "page")}` : ""}{h.by ? ` · by ${h.by}` : ""}</span>
+                    <span className="rp-hist-meta">{h.formTitle}{h.periodLabel ? ` · ${h.periodLabel}` : ""} · {h.formatName} · {fmtAt(h.at)}{h.pages ? ` · ${plural(h.pages, "page")}` : ""}{h.by ? ` · by ${h.by}` : ""}</span>
                     {!ok && <span className="rp-hist-meta rp-warn">{!h.form ? "The form isn't available any more." : "The format was deleted."}</span>}
                   </div>
                   <div className="rp-hist-act">
@@ -323,18 +368,19 @@ function LangText({ label, value, lang, onText, onLang, onBlur, multiline, max, 
   );
 }
 
-function ChoosePhotos({ forms, fail, setMsg, onCount }) {
-  const [code, setCode] = useState(forms.length === 1 ? forms[0].code : "");
+function ChoosePhotos({ forms, fail, setMsg, onCount, jump }) {
+  const [code, setCode] = useState(jump ? jump.code : forms.length === 1 ? forms[0].code : "");
+  const [period, setPeriod] = useState(jump ? jump.period || "" : ""); // Fortnightly activity report ("" = the newest)
   const [data, setData] = useState(null);
   const [jamiat, setJamiat] = useState("");
   const [q, setQ] = useState("");
-  const [show, setShow] = useState("");
+  const [show, setShow] = useState(jump ? "missing" : "");
   const [limit, setLimit] = useState(PAGE);
   const failRef = useRef(fail);
   failRef.current = fail;
 
-  const load = useCallback((c) => reportPhotos(c).then((r) => setData(r)).catch((e) => failRef.current(e)), []);
-  useEffect(() => { setData(null); setLimit(PAGE); if (code) load(code); }, [code, load]);
+  const load = useCallback((c, pd) => reportPhotos(c, pd).then((r) => setData(r)).catch((e) => failRef.current(e)), []);
+  useEffect(() => { setData(null); setLimit(PAGE); if (code) load(code, period); }, [code, period, load]);
   // one Jamaat changed here (photo added / deleted): only its card is redrawn
   const patch = useCallback((id, fn) => setData((d) => (d ? { ...d, jamaats: d.jamaats.map((x) => (x.id === id ? fn(x) : x)) } : d)), []);
   useEffect(() => {
@@ -345,8 +391,8 @@ function ChoosePhotos({ forms, fail, setMsg, onCount }) {
 
   const jamiats = useMemo(() => (data ? [...new Set(data.jamaats.map((j) => j.jamiat))] : []), [data]);
   const shown = useMemo(() => (!data ? [] : data.jamaats.filter((j) =>
-    (!jamiat || j.jamiat === jamiat) && (!q || lower(j.name).includes(lower(q)))
-    && (!show || (show === "chosen" ? j.picked : !j.picked)))), [data, jamiat, q, show]);
+    (!jamiat || j.jamiat === jamiat) && (!q || lower(j.name).includes(lower(q)) || (j.activity && lower(j.activity.name).includes(lower(q))))
+    && (!show || (show === "chosen" ? j.picked : show === "missing" ? j.missing : !j.picked)))), [data, jamiat, q, show]);
 
   if (!forms.length) return <div className="panel em-loading">No form with a photo question has been published yet.</div>;
   const per = data ? data.form.photosPerJamaat : 0;
@@ -355,19 +401,29 @@ function ChoosePhotos({ forms, fail, setMsg, onCount }) {
     <>
       <section className="panel rp-choose-head">
         <label className="field rp-field"><span className="field-label">Form</span>
-          <select className="input" value={code} onChange={(e) => setCode(e.target.value)}>
+          <select className="input" value={code} onChange={(e) => { setCode(e.target.value); setPeriod(""); }}>
             <option value="">Choose a form…</option>
             {forms.map((f) => <option key={f.code} value={f.code}>{formLabel(f)}</option>)}
           </select>
         </label>
-        {data && <PhotoCount key={`${code}-${per}`} code={code} per={per} fail={fail} onSaved={async () => { await load(code); onCount(); }} />}
+        {data && data.form.kind === "fortnightly" && data.form.periods.length > 0 && (
+          <label className="field rp-field"><span className="field-label">Fortnight</span>
+            <select className="input" value={data.form.period} onChange={(e) => setPeriod(e.target.value)}>
+              {data.form.periods.map((x) => <option key={x.key} value={x.key}>{x.label} ({x.range})</option>)}
+            </select>
+          </label>
+        )}
+        {data && <PhotoCount key={`${code}-${per}`} code={code} per={per} unit={data.form.byActivity ? "activity" : "Jamaat"} fail={fail} onSaved={async () => { await load(code, period); onCount(); }} />}
       </section>
       {code && !data && <div className="panel em-loading">Loading photos…</div>}
       {data && <ReportHeading key={code} code={code} form={data.form} fail={fail} />}
       {data && (
         <>
           <p className="rp-meta">
-            {plural(data.jamaats.length, "Jamaat")} filled the form · {data.jamaats.filter((j) => j.picked).length} chosen by Media{data.notFilled != null ? ` · ${plural(data.notFilled, "Jamaat")} not filled` : ""}
+            {data.form.byActivity
+              ? <>{plural(new Set(data.jamaats.map((j) => `${j.jamiat}|${j.name}`)).size, "Jamaat")} · {plural(data.jamaats.length, "activity", "activities")} (each its own place in the report) · {data.jamaats.filter((j) => j.missing).length} without a description{data.noActivity ? ` · ${plural(data.noActivity, "Jamaat")} filled without an activity` : ""}</>
+              : <>{plural(data.jamaats.length, "Jamaat")} filled the form</>}
+            {" · "}{data.jamaats.filter((j) => j.picked).length} chosen by Media{data.notFilled != null ? ` · ${plural(data.notFilled, "Jamaat")} not filled` : ""}
           </p>
           {data.jamaats.length > 0 && (
             <div className="rp-filters">
@@ -375,11 +431,12 @@ function ChoosePhotos({ forms, fail, setMsg, onCount }) {
                 <option value="">All Jamiats</option>
                 {jamiats.map((j) => <option key={j} value={j}>{j}</option>)}
               </select>
-              <input className="input" value={q} onChange={(e) => { setQ(e.target.value); setLimit(PAGE); }} placeholder="Search Jamaat" aria-label="Search Jamaat" />
+              <input className="input" value={q} onChange={(e) => { setQ(e.target.value); setLimit(PAGE); }} placeholder={data.form.byActivity ? "Search Jamaat or activity" : "Search Jamaat"} aria-label="Search Jamaat" />
               <select className="input" value={show} onChange={(e) => { setShow(e.target.value); setLimit(PAGE); }} aria-label="Show">
                 <option value="">All</option>
                 <option value="todo">Not chosen yet</option>
                 <option value="chosen">Chosen</option>
+                {data.form.byActivity && <option value="missing">Description missing</option>}
               </select>
             </div>
           )}
@@ -394,7 +451,7 @@ function ChoosePhotos({ forms, fail, setMsg, onCount }) {
 }
 
 // Photos per Jamaat (saved by itself; the photos are then loaded again).
-function PhotoCount({ code, per, fail, onSaved }) {
+function PhotoCount({ code, per, unit = "Jamaat", fail, onSaved }) {
   const [count, setCount] = useState(String(per));
   const a = useAutoSave(count, String(per), async (c) => {
     const n = Number(c);
@@ -404,7 +461,7 @@ function PhotoCount({ code, per, fail, onSaved }) {
   }, fail);
   return (
     <div className="rp-count">
-      <label className="field rp-count-field"><span className="field-label">Photos per Jamaat</span>
+      <label className="field rp-count-field"><span className="field-label">Photos per {unit}</span>
         <input className="input" type="number" min={1} max={10} step={1} inputMode="numeric" value={count} onBlur={a.flush}
           onChange={(e) => setCount(e.target.value.replace(/[^0-9]/g, "").slice(0, 2))} />
       </label>
@@ -433,6 +490,7 @@ function ReportHeading({ code, form, fail }) {
 
 // A Jamaat's description: printed in its "Description" box in the report.
 function JamaatDescription({ j, code, fail }) {
+  // an activity's place: its description from the Activities module unless Media types another (empty = that one)
   const first = { text: j.description || "", lang: j.descriptionLang || "lud" };
   const [d, setD] = useState(first);
   const a = useAutoSave(d, first, (v) => reportDescription(code, j.id, v.text, v.lang), fail, 1200);
@@ -441,7 +499,12 @@ function JamaatDescription({ j, code, fail }) {
       <LangText label="Description" aria={`Description for ${j.name}`} multiline max={1000} value={d.text} lang={d.lang}
         onText={(v) => setD((x) => ({ ...x, text: v }))} onLang={(v) => setD((x) => ({ ...x, lang: v }))} onBlur={a.flush} />
       <div className="rp-desc-foot">
-        <span className="field-hint">{d.text.length ? `${d.text.length} / 1000` : "No description"}</span>
+        <span className="field-hint">
+          {j.activity && !d.text.trim()
+            ? (j.autoDescription ? "Empty: the activity's description from the Activities module is used." : <span className="pill warn">Description missing</span>)
+            : j.activity && j.autoDescription && d.text === j.autoDescription ? "From the Activities module (type to change it for this report)"
+            : d.text.length ? `${d.text.length} / 1000` : "No description"}
+        </span>
         <SaveState a={a} idle={d.text.trim() ? "Saved" : " "} />
       </div>
     </div>
@@ -523,7 +586,8 @@ function JamaatPhotos({ j, code, per, limits, fail, setMsg, patch }) {
   return (
     <section className="panel rp-jm">
       <div className="rp-jm-head">
-        <div><b>{j.name}</b> <span className="rp-jt">{j.jamiat}</span></div>
+        <div><b>{j.name}</b> <span className="rp-jt">{j.jamiat}</span>
+          {j.activity && <span className="rp-act"> · <span dir="auto">{j.activity.name}</span>{j.activity.other ? <span className="pill warn">Other</span> : j.activity.week ? <span className="muted"> · {j.activity.category}, Week {j.activity.week}</span> : null}</span>}</div>
         {picked
           ? <span className="pill good">Chosen{j.pickedBy && j.picked ? ` by ${j.pickedBy}` : ""}</span>
           : <span className="pill na">Not chosen — first {plural(Math.min(per, j.photos.length), "photo")} used</span>}

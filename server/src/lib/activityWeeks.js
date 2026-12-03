@@ -82,4 +82,14 @@ function reportPeriod(now = new Date()) {
   };
 }
 
-module.exports = { weekOfDay, monthChoices, parseMonth, parseWeek, weekRange, weekText, reportPeriod, isMonth, monthLabel };
+/** A fortnight from its key ("1448-06-w12"), as reportPeriod gives it; null when unreadable. */
+function periodFromKey(key) {
+  const m = /^(\d{4}-\d{2})-w(12|34)$/.exec(String(key || ""));
+  if (!m || !isMonth(m[1])) return null;
+  const weeks = m[2] === "12" ? [1, 2] : [3, 4];
+  const a = weekRange(m[1], weeks[0]).from;
+  const b = weekRange(m[1], weeks[1]).to;
+  return { month: m[1], weeks, key: String(key), label: `Weeks ${weeks[0]}–${weeks[1]} of ${monthLabel(m[1])}`, range: fmtRange(a, b) };
+}
+
+module.exports = { weekOfDay, monthChoices, parseMonth, parseWeek, weekRange, weekText, reportPeriod, periodFromKey, isMonth, monthLabel };

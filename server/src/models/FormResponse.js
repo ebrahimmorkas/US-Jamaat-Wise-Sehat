@@ -19,6 +19,8 @@ const formResponseSchema = new mongoose.Schema(
     jamaat: { type: mongoose.Schema.Types.ObjectId, ref: "Jamaat", default: null, index: true },
     answers: { type: mongoose.Schema.Types.Mixed, default: {} }, // { <field key>: value }
     editKeyHash: { type: String, select: false }, // "anyone" forms: the browser's key to edit this response
+    // Fortnightly activity report: the fortnight it was sent for ("1448-06-w12"; lib/activityWeeks.reportPeriod).
+    period: { type: String, default: undefined },
     edits: { type: Number, default: 0 },
     editedAt: Date,
   },

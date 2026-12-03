@@ -2543,3 +2543,18 @@ textarea.input.kanz-input { min-height: 96px; resize: vertical; }
 .act-tools .input { flex: 1 1 240px; min-width: 200px; }
 .act-tools select { flex: 0 1 auto; }
 .act-tools select:nth-of-type(2) { min-width: 230px; }
+.q-act-photos { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-end; margin-top: 8px; }
+.q-act-photos .field { width: auto; }
+.fv-act { display: grid; gap: 12px; }
+.fv-act-other { display: grid; gap: 6px; }
+.fv-act-other-label { font-size: 13px; font-weight: 600; color: var(--muted, #64748b); }
+.fv-act-items { display: grid; gap: 10px; }
+.fv-act-item { border: 1px solid var(--line, #e2e8f0); border-radius: 12px; padding: 10px 12px; display: grid; gap: 8px; }
+.fv-act-name { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.rs-acts { display: grid; gap: 10px; }
+.rs-act { display: grid; gap: 6px; justify-items: start; }
+.rp-missing { margin-top: 14px; border: 1px solid #f59e0b; background: rgba(245, 158, 11, 0.08); border-radius: 12px; padding: 12px 14px; display: grid; gap: 8px; }
+.rp-missing-list { margin: 0; padding-left: 18px; max-height: 260px; overflow: auto; display: grid; gap: 4px; }
+.rp-missing-list .pill { margin-left: 6px; }
+.rp-missing-act { display: flex; flex-wrap: wrap; gap: 8px; }
+.rp-act .pill { margin-left: 6px; }

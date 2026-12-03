@@ -57,6 +57,11 @@ const fieldSchema = new mongoose.Schema(
     hidden: { type: Boolean, default: false },
     // Activities question: only these categories of the Activities module (ids; none = all).
     categories: { type: [String], default: undefined },
+    // Activities question: Coordinators may type activities not in the list ("Other activities", one per line);
+    // photos for each activity chosen / typed (0 = none; the form's photo rules), and whether each needs one.
+    allowOther: { type: Boolean, default: undefined },
+    actPhotos: { type: Number, default: undefined },
+    photoNeeded: { type: Boolean, default: undefined },
     // Shown only when an earlier choice question has one of these answers (none = always shown).
     // On a section heading it shows / hides the whole section (until the next heading).
     showIf: { type: new mongoose.Schema({ field: String, values: [String] }, { _id: false }), default: undefined },

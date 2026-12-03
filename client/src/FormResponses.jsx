@@ -16,6 +16,10 @@ const STATE = {
 /** One answer for the table / the detail view. */
 function Answer({ v, col, full }) {
   if (v == null || v === "" || (Array.isArray(v) && !v.length)) return <span className="muted">—</span>;
+  if (col.type === "activity" && Array.isArray(v)) { // activities: names (typed ones marked), with how many photos
+    const pics = v.reduce((k, x) => k + ((x && x.photos) || []).length, 0);
+    return <span dir="auto">{v.map((x) => (typeof x === "string" ? x : `${x.name}${x.other ? " (other)" : ""}`)).join(", ")}{pics ? <small className="muted"> · {pics} photo{pics === 1 ? "" : "s"}</small> : null}</span>;
+  }
   if (Array.isArray(v) && typeof v[0] === "object") {
     return (
       <span className="rs-files">
@@ -81,8 +85,32 @@ function FilledAnswer({ f, v }) {
           ))}
         </div>
       );
-    case "multi_select": case "activity":
+    case "multi_select":
       return <div className="rs-tags">{list.map((x) => <span key={x} className="rs-tag">{x}</span>)}</div>;
+    case "activity":
+      // each activity (typed ones marked "Other") with its photos
+      return (
+        <div className="rs-acts">
+          {list.map((x, i) => {
+            const e = typeof x === "string" ? { name: x } : x;
+            return (
+              <div key={i} className="rs-act">
+                <span className="rs-tag" dir="auto">{e.name}{e.other ? " · Other" : ""}</span>
+                {(e.photos || []).length > 0 && (
+                  <div className="fv-files">
+                    {e.photos.map((p, k) => (
+                      <a key={k} className="fv-file rs-filerow" href={p.url || undefined} target="_blank" rel="noreferrer">
+                        {p.url ? <img src={p.url} alt="" loading="lazy" /> : <span className="rs-file-ext">IMG</span>}
+                        <span className="fv-file-text"><span className="fv-file-name">{p.name || "Photo"}</span><span className="fv-file-sub">{p.size ? fmtSize(p.size) : ""}{p.url ? " · Open" : " · link not available"}</span></span>
+                      </a>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      );
     case "long_text":
       return <div className="rs-box rs-long">{String(v)}</div>;
     default:
