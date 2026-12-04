@@ -13,6 +13,7 @@ import Reports, { MEDIA_NAV } from "./Reports";
 import { SAHEB_NAV } from "./Dashboard";
 import { JC_NAV } from "./JcDashboard";
 import JcStats from "./JcStats";
+import Activities from "./Activities";
 import CoordinatorPortal, { COORD_HOME, isCoordPage } from "./CoordinatorPortal";
 import FormFillPage from "./FormFillPage";
 import ErrorPage from "./ErrorPage";
@@ -143,6 +144,7 @@ function Main({ path, theme, onToggleTheme }) {
       : path === "/jc-portal/stats" ? <JcStats key={auth.user.id} {...common} />
       : path === "/jc-portal/responses" ? <FormResponses key={auth.user.id} {...common} nav={JC_NAV} page="/jc-portal/responses" />
       : path === "/jc-portal/reports" ? <Reports key={auth.user.id} {...common} nav={JC_NAV} page="/jc-portal/reports" />
+      : path === "/jc-portal/activities" ? <Activities key={auth.user.id} {...common} nav={JC_NAV} page="/jc-portal/activities" />
       : <JcDashboard key={auth.user.id} {...common} />;
   } else if (role === "jamaat_coordinator") page = <CoordinatorPortal key={auth.user.id} {...common} path={path} />;
   else if (role === "media") {

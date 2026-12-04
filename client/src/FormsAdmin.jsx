@@ -5,7 +5,7 @@ import { confirmDialog } from "./components/ConfirmDialog";
 import { CloseIcon, DownloadIcon, EyeIcon, UploadIcon } from "./components/Icons";
 import {
   AuthError, isServerStarting, formsList, formGet, formCreate, formSave, formStatus, formTopImage, formTopImageRemove,
-  formLinkFor, formClearTests, formDelete, formLinksExcel, templateList,
+  formLinkFor, formClearTests, formDelete, formLinksExcel, templateList, formClone,
 } from "./lib/api";
 import { deletedLine, plural } from "./lib/helpers";
 
@@ -145,6 +145,15 @@ export default function FormsAdmin({ onAuthExpired }) {
 
   const shown = list.filter((f) => !f.deleted);
   const edit = async (f) => { try { const r = await formGet(f.id); setOpen(r.form); } catch (err) { fail(err); } };
+  // A new Draft with the same settings and questions; it opens in the editor.
+  const clone = async (f) => {
+    setBusy(true);
+    try {
+      const r = await formClone(f.id);
+      const notes = (r.notes || []).join(" ");
+      setOpen({ ...r.form, notice: `Made a copy of “${f.title}”. It is a Draft: change what you need, then publish it. Responses are not copied.${notes ? ` ${notes}` : ""}` });
+    } catch (err) { fail(err); } finally { setBusy(false); }
+  };
   const remove = async (f) => {
     if (!(await confirmDialog({ tone: "danger", title: `Delete “${f.title}”?`, confirmText: "Delete",
       message: `Its link stops working at once.\n\nIt gets status D (deleted) in the database and can't be restored. Its ${plural(f.responses, "response")} stay in the database.` }))) return;
@@ -180,6 +189,7 @@ export default function FormsAdmin({ onAuthExpired }) {
                   <td className="row-actions">
                     <>
                       <button type="button" className="mini-btn" onClick={() => edit(f)} disabled={busy}>Edit</button>
+                      <button type="button" className="mini-btn" onClick={() => clone(f)} disabled={busy} title="A new Draft form with the same settings and questions">Make a copy</button>
                       {f.status !== "draft" && <button type="button" className="mini-btn" onClick={() => copy(f.link).then(() => setMsg({ type: "ok", text: f.access === "personal_link" ? "Copied the form's address. People need their own personal link to fill it (Edit → Share this form)." : "Link copied." }))}>Copy link</button>}
                       <button type="button" className="mini-btn danger" onClick={() => remove(f)} disabled={busy}>Delete</button>
                     </>
@@ -279,7 +289,7 @@ function FormEditor({ start, meta, onClose, onAuthExpired }) {
   const [saved, setSaved] = useState(start); // server copy (null = not created yet)
   const [d, setD] = useState(() => (start ? toDraft(start) : newDraft()));
   const [base, setBase] = useState(() => JSON.stringify(toBody(start ? toDraft(start) : newDraft())));
-  const [msg, setMsg] = useState(null);
+  const [msg, setMsg] = useState(() => (start && start.notice ? { type: "ok", text: start.notice } : null));
   const [busy, setBusy] = useState(false);
   const [preview, setPreview] = useState(false);
   const [linkEmail, setLinkEmail] = useState("");

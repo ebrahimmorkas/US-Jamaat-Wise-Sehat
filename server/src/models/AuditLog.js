@@ -82,6 +82,10 @@ const ACTIONS = [
   "master_updated",
   "master_deleted",
   "master_restored",
+  "activity_created",     // Activities module: an activity added (one, or from the Excel upload: details.bulk)
+  "activity_updated",
+  "activity_deleted",     // status "D"
+  "activities_uploaded",  // one line per Excel upload: rows, added, failed
 ];
 
 const changeSchema = new mongoose.Schema(
