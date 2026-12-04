@@ -241,6 +241,8 @@ export const deleteJamaat = (id) => request(`/api/masters/jamaats/${id}`, { meth
 // ---- Forms (Super Admin builds; JCs share links; Jamaat Coordinators fill) ----
 export const formsList = () => request("/api/forms");
 export const formGet = (id) => request(`/api/forms/${id}`);
+// "Make a copy": a new Draft form with the same settings and questions (from a form in any status).
+export const formClone = (id) => request(`/api/forms/${id}/clone`, { method: "POST" });
 export const formCreate = (body) => request("/api/forms", { method: "POST", body });
 export const formSave = (id, body) => request(`/api/forms/${id}`, { method: "PUT", body });
 export const formStatus = (id, status) => request(`/api/forms/${id}/status`, { method: "POST", body: { status } });
@@ -257,6 +259,15 @@ export const jcFormLinks = () => request("/api/forms/jc-links");
 export const usersBulkSample = () => saveBlob("/api/users/bulk/sample");
 export const usersBulkPreview = (file) => request("/api/users/bulk/preview", { method: "POST", file });
 export const usersBulkAdd = (file) => request("/api/users/bulk", { method: "POST", file });
+
+// Activities module (Super Admin + JC): name, description, category (from the category master); Excel upload.
+export const activitiesList = () => request("/api/activities");
+export const activityCreate = (body) => request("/api/activities", { method: "POST", body });
+export const activityUpdate = (id, body) => request(`/api/activities/${id}`, { method: "PATCH", body });
+export const activityDelete = (id) => request(`/api/activities/${id}`, { method: "DELETE" });
+export const activitiesBulkSample = () => saveBlob("/api/activities/bulk/sample");
+export const activitiesBulkPreview = (file) => request("/api/activities/bulk/preview", { method: "POST", file });
+export const activitiesBulkAdd = (file) => request("/api/activities/bulk", { method: "POST", file });
 
 // Responses (Super Admin, Saheb, JC — a JC sees only their own Jamaats). Forms are addressed by their code.
 const rq = (p) => new URLSearchParams(Object.entries(p || {}).filter(([, v]) => v != null && v !== "")).toString();
