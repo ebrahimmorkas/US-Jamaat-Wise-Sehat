@@ -63,6 +63,7 @@ const TOPICS = {
       "2. **When**: the start and end date and time. **Who can fill**: Personal link (recommended), Sign in with Google, or Anyone with the link.",
       "3. **Emails & reminders**: email templates sent automatically after publishing, only to the Jamaats that haven't filled it.",
       "4. **Create form** (it starts as a Draft) → **Move to Testing** (only form testers can fill it) → **Publish**. **Close now** stops it; **Reopen** opens it again.",
+      "**Copy a form**: on the Forms page, **Make a copy** on any form (any status) makes a new Draft with the same settings, questions and emails (no responses). Change what you need, then publish it.",
     ],
   },
   share_form: {
@@ -189,7 +190,7 @@ const WORDS = [
   ["report_photos", [["choose", "photos"], ["photos"], ["description"]]],
   ["reports", [["report"], ["reports"]]],
   ["form_status", [["who", "filled"], ["which", "filled"], ["filled", "form"], ["jamaat", "status"], ["responses"], ["response"]]],
-  ["create_form", [["create", "form"], ["new", "form"], ["make", "form"], ["build", "form"], ["publish"], ["testing"]]],
+  ["create_form", [["copy", "form"], ["clone", "form"], ["duplicate", "form"], ["create", "form"], ["new", "form"], ["make", "form"], ["build", "form"], ["publish"], ["testing"]]],
   ["add_user", [["add", "user"], ["delete", "user"], ["edit", "user"], ["new", "user"]]],
   ["masters", [["arabic"], ["masters"], ["add", "jamaat"], ["add", "jamiat"]]],
   ["settings", [["storage"], ["settings"]]],

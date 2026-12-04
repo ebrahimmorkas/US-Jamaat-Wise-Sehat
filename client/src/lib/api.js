@@ -241,6 +241,8 @@ export const deleteJamaat = (id) => request(`/api/masters/jamaats/${id}`, { meth
 // ---- Forms (Super Admin builds; JCs share links; Jamaat Coordinators fill) ----
 export const formsList = () => request("/api/forms");
 export const formGet = (id) => request(`/api/forms/${id}`);
+// "Make a copy": a new Draft form with the same settings and questions (from a form in any status).
+export const formClone = (id) => request(`/api/forms/${id}/clone`, { method: "POST" });
 export const formCreate = (body) => request("/api/forms", { method: "POST", body });
 export const formSave = (id, body) => request(`/api/forms/${id}`, { method: "PUT", body });
 export const formStatus = (id, status) => request(`/api/forms/${id}/status`, { method: "POST", body: { status } });

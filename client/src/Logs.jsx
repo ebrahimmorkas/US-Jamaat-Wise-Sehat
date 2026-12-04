@@ -128,6 +128,7 @@ function detailLine(item) {
   if (d.jamaatsRenamed) parts.push(`renamed in ${d.jamaatsRenamed} Jamaat(s)`);
   if (d.method === "dev") parts.push("local test sign-in");
   if (item.action === "data_uploaded") parts.push(d.file || "", `${d.rows} rows`, d.unmatched ? `${d.unmatched} left out` : "", d.kept != null ? `${d.kept} kept, ${d.added} new, ${d.removed} removed` : "");
+  if (d.copiedFrom) parts.push(`copy of “${d.copiedFrom}” (${d.copiedFromStatus})`);
   if (d.bulk) parts.push(`from Excel${d.file ? ` ${d.file}` : ""}${d.row ? `, row ${d.row}` : ""}`);
   if (item.action === "activities_uploaded") parts.push(d.file || "", `${d.rows} rows`, `${d.added} added`, d.failed ? `${d.failed} failed` : "");
   if (item.action === "data_downloaded" || item.action === "data_viewed" || item.action === "data_cleared") parts.push(`${d.rows} rows`);
