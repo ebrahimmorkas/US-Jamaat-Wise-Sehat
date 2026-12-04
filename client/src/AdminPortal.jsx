@@ -8,12 +8,11 @@ import FormsAdmin from "./FormsAdmin";
 import FormResponses from "./FormResponses";
 import Emails from "./Emails";
 import Reports from "./Reports";
-import Activities from "./Activities";
 import DataAdmin from "./DataAdmin";
 import StorageSettings from "./StorageSettings";
 import JcMetricsPanel from "./components/JcMetricsPanel";
 import StatsView from "./components/StatsView";
-import { ActivityIcon, BriefcaseIcon, GearIcon, ImageIcon, ReportIcon, SendIcon, FormIcon, HistoryIcon, ListIcon, PencilIcon, TableIcon, UsersIcon } from "./components/Icons";
+import { BriefcaseIcon, GearIcon, ImageIcon, ReportIcon, SendIcon, FormIcon, HistoryIcon, ListIcon, PencilIcon, TableIcon, UsersIcon } from "./components/Icons";
 
 const NAV = [
   { to: "/admin/users", label: "Users", icon: <UsersIcon /> },
@@ -23,7 +22,6 @@ const NAV = [
   { to: "/admin/responses", label: "Responses", icon: <ListIcon /> },
   { to: "/admin/emails", label: "Send email", icon: <SendIcon /> },
   { to: "/admin/reports", label: "Reports", icon: <ReportIcon /> },
-  { to: "/admin/activities", label: "Activities", icon: <ActivityIcon /> },
   { to: "/admin/data", label: "Data", icon: <TableIcon /> },
   { to: "/admin/metrics", label: "Metrics & Ratings", icon: <BriefcaseIcon /> },
   { to: "/admin/stats", label: "Stats", icon: <ImageIcon /> },
@@ -53,7 +51,6 @@ export default function AdminPortal({ path, user, onSignOut, onAuthExpired, them
         {page === "/admin/responses" && <FormResponses embedded onAuthExpired={onAuthExpired} />}
         {page === "/admin/emails" && <Emails embedded user={user} onAuthExpired={onAuthExpired} />}
         {page === "/admin/reports" && <Reports embedded user={user} onAuthExpired={onAuthExpired} />}
-        {page === "/admin/activities" && <Activities embedded user={user} onAuthExpired={onAuthExpired} />}
         {page === "/admin/data" && <DataAdmin onAuthExpired={onAuthExpired} />}
         {page === "/admin/stats" && (
           <>
