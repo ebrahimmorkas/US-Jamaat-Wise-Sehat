@@ -24,6 +24,10 @@ const F = require("../services/forms");
 const mail = require("../services/email");
 const EmailTemplate = require("../models/EmailTemplate");
 const reminders = require("../services/reminders");
+const A = require("../services/formActivities");
+
+/** Active categories of the Activities module (for "asked only for these categories"): id -> name. */
+const categoryMap = async () => new Map((await A.activeCategories()).map((c) => [c.id, c.name]));
 
 /** Every reminder's template must exist (not deleted). */
 async function checkTemplates(data) {
@@ -54,6 +58,7 @@ const topImageOut = (img) => (img && img.url ? { src: storage.signedUrl(img), wi
 function formOut(f, counts = {}) {
   return {
     id: String(f._id),
+    kind: f.kind || "normal",
     title: f.title,
     description: f.description || "",
     topImage: topImageOut(f.topImage),
@@ -93,7 +98,7 @@ async function countsFor(ids) {
 async function answeredKeys(formId) {
   const docs = await FormResponse.find({ form: formId }).select("answers").lean();
   const keys = new Set();
-  for (const d of docs) for (const [k, v] of Object.entries(d.answers || {})) if (v != null && v !== "" && !(Array.isArray(v) && !v.length)) keys.add(k);
+  for (const d of docs) F.answeredKeysOf(d.answers, keys); // also the questions answered for each activity
   return keys;
 }
 async function findForm(id) {
@@ -262,10 +267,10 @@ router.get("/:id", admin, async (req, res, next) => {
 
 router.post("/", admin, async (req, res, next) => {
   try {
-    const data = F.parseForm(req.body);
+    const data = F.parseForm(req.body, null, new Set(), { categories: await categoryMap() });
     await checkTemplates(data);
     const f = await Form.create({ ...data, stage: "draft", createdBy: req.user.email, updatedBy: req.user.email });
-    audit(req, "form_created", { target: target(f), details: { fields: f.fields.length, access: f.access } });
+    audit(req, "form_created", { target: target(f), details: { type: f.kind === "biweekly" ? "Biweekly" : "Normal", fields: f.fields.length, access: f.access } });
     res.status(201).json({ form: formOut(f) });
   } catch (err) { sendError(err, res, next); }
 });
@@ -275,7 +280,7 @@ router.put("/:id", admin, async (req, res, next) => {
     const f = await findForm(req.params.id);
     notDeletedForm(f);
     const answered = await answeredKeys(f._id);
-    const data = F.parseForm(req.body, f, answered);
+    const data = F.parseForm(req.body, f, answered, { categories: await categoryMap() });
     await checkTemplates(data);
     if (f.stage !== "draft") {
       const problems = F.readyProblems({ ...data });
@@ -315,6 +320,7 @@ router.post("/:id/clone", admin, async (req, res, next) => {
     const shown = new Set(fields.map((x) => x.key));
     const title = `Copy of ${o.title}`.slice(0, 200);
     const copy = new Form({
+      kind: o.kind || "normal",
       title, description: o.description || "", startAt: o.startAt, endAt: o.endAt, access: o.access,
       maxPerPerson: o.maxPerPerson, allowEdit: !!o.allowEdit, sendCopy: !!o.sendCopy,
       reminders: rem.map(({ state, ...r }) => r),

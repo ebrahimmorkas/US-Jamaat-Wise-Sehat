@@ -28,7 +28,11 @@ const TYPES = {
   file: { label: "File upload (PDF, Word, Excel…)", group: "Uploads", upload: "file" },
   heading: { label: "Section heading", group: "Layout", layout: true },
   paragraph: { label: "Information text", group: "Layout", layout: true },
+  // Biweekly forms only: the activities done (from the Activities module, or Other), several per response.
+  activity: { label: "Activity (choose from the Activities list)", group: "Activities", biweekly: true },
 };
+// Form types: a normal form, or a Biweekly form (it has an Activity question; some questions are asked for each activity).
+const KINDS = ["normal", "biweekly"];
 // Questions whose answer can show / hide other questions (an answer = one of its choices).
 const CONDITION_SOURCES = ["select", "radio", "yes_no", "multi_select", "checkbox"];
 const choicesOf = (f) => (f.type === "yes_no" ? ["Yes", "No"] : (f.options || []).map((o) => (typeof o === "string" ? o : o.label)));
@@ -37,19 +41,20 @@ const conditionMet = (answer, values) => (Array.isArray(answer) ? answer.some((a
 /**
  * Shown questions for these answers: a question is shown when its section (heading) is shown, its own condition
  * is met, and the question its condition looks at is shown too. Conditions only look at earlier questions.
+ * Questions asked for each activity are not in it (they are worked out for each activity, in checkAnswers).
  */
 function shownKeys(fields, answers) {
   const shown = new Set();
   let section = true;
   for (const f of fields) {
-    if (f.hidden) continue;
+    if (f.hidden || f.perActivity) continue;
     const own = !f.showIf || !f.showIf.field || (shown.has(f.showIf.field) && conditionMet(answers[f.showIf.field], f.showIf.values || []));
     if (f.type === "heading") section = own;
     if (section && own) shown.add(f.key);
   }
   return shown;
 }
-const LIMITS = { fields: 150, options: 200, reminders: 10, maxPerPerson: 1000, files: 10, hours: 24 * 366 };
+const LIMITS = { fields: 150, options: 200, reminders: 10, maxPerPerson: 1000, files: 10, hours: 24 * 366, activities: 30 };
 const TEXT_MAX = { short_text: 500, long_text: 5000 };
 
 const clean = (v, n) => String(v == null ? "" : v).replace(/\r\n/g, "\n").trim().slice(0, n);
@@ -110,6 +115,14 @@ function parseField(f, i, old) {
     min: null, max: null, hidden: false,
   };
   if (f.type === "paragraph" && !out.label && !out.help) throw new InputError(`Question ${i + 1}: type the information text.`);
+  if (f.type === "activity") {
+    out.placeholder = "";
+    out.allowOther = f.allowOther !== false; // "Other (not in the list)": they type the name and choose its category
+  } else if (f.perActivity) {
+    // Asked for each activity (inside the activity block); `categories` empty = every category. Checked in parseForm.
+    out.perActivity = true;
+    out.categories = [...new Set((Array.isArray(f.categories) ? f.categories : []).map(String))];
+  }
   if (t.choice) {
     const seen = new Set();
     const prev = new Map(((old && old.options) || []).map((o) => [o.id, o]));
@@ -188,9 +201,11 @@ function parseReminders(list, existing, form) {
  * The form's settings and fields from the builder. `existing` = the saved form; `answered` = keys of
  * fields that have answers (those are hidden instead of removed and can't change type).
  */
-function parseForm(body, existing, answered = new Set()) {
+function parseForm(body, existing, answered = new Set(), { categories = new Map() } = {}) {
   const b = body || {};
   const out = {};
+  // The type is chosen when the form is made and never changes.
+  out.kind = existing ? existing.kind || "normal" : KINDS.includes(b.kind) ? b.kind : "normal";
   out.title = oneLine(b.title, 200);
   if (out.title.length < 3) throw new InputError("Type the form's title (at least 3 letters).");
   out.description = clean(b.description, 5000);
@@ -231,6 +246,13 @@ function parseForm(body, existing, answered = new Set()) {
     used.add(field.key);
     return field;
   });
+  checkActivityBlock(out);
+  // Questions asked for each activity, only for some categories: each category must be in the category master.
+  for (const field of out.fields) {
+    if (!field.perActivity) continue;
+    const bad = field.categories.filter((c) => !categories.has(c));
+    if (bad.length) throw new InputError(`“${field.label.slice(0, 40)}”: a category it is shown for is no longer in the category master. Tick the categories again.`);
+  }
   // Conditions ("show only if"): the browser names the earlier question by its key, or (new questions) its uid.
   const keyOf = new Map(list.map((f, i) => [String((f && (f.key || f.uid)) || ""), out.fields[i]]).filter(([k]) => k));
   out.fields.forEach((field, i) => {
@@ -242,6 +264,7 @@ function parseForm(body, existing, answered = new Set()) {
     const at = out.fields.indexOf(src);
     if (at >= i) throw new InputError(`${name}: it depends on “${src.label.slice(0, 40)}”, which must come before it. Move it lower or change the condition.`);
     if (!CONDITION_SOURCES.includes(src.type)) throw new InputError(`${name}: only a choice question (dropdown, radio buttons, checkboxes, Yes / No) can show or hide it.`);
+    if (src.perActivity && !field.perActivity) throw new InputError(`${name}: “${src.label.slice(0, 40)}” is asked for each activity, so only another question asked for each activity can depend on it.`);
     const choices = choicesOf(src);
     const values = [...new Set((Array.isArray(c.values) ? c.values : []).map((v) => oneLine(v, 200)))].filter((v) => choices.includes(v));
     if (!values.length) throw new InputError(`${name}: tick which answer of “${src.label.slice(0, 40)}” shows it.`);
@@ -254,12 +277,40 @@ function parseForm(body, existing, answered = new Set()) {
   return out;
 }
 
+/**
+ * The activity block: in a Biweekly form, one Activity question, and right under it the questions asked for
+ * each activity (no other question in between). A normal form has neither.
+ */
+function checkActivityBlock(out) {
+  const fields = out.fields;
+  const acts = fields.filter((f) => f.type === "activity");
+  if (out.kind !== "biweekly") {
+    if (acts.length) throw new InputError("The Activity question is only for Biweekly forms.");
+    fields.forEach((f) => { delete f.perActivity; delete f.categories; });
+    return;
+  }
+  if (acts.length > 1) throw new InputError("A form can have only one Activity question (people add as many activities as they did in it).");
+  const at = fields.indexOf(acts[0]);
+  let inBlock = at >= 0;
+  fields.forEach((f, i) => {
+    if (i <= at) {
+      if (f.perActivity) throw new InputError(`“${f.label.slice(0, 40)}” is asked for each activity: move it under the Activity question.`);
+      return;
+    }
+    if (!f.perActivity) { inBlock = false; return; }
+    const name = f.label ? `“${f.label.slice(0, 40)}”` : `Question ${i + 1}`;
+    if (at < 0) throw new InputError(`${name} is asked for each activity, but the form has no Activity question. Add one, or untick “Ask for each activity”.`);
+    if (!inBlock) throw new InputError(`${name} is asked for each activity: move it up, right under the Activity question with the other questions asked for each activity.`);
+  });
+}
+
 /** Problems that stop a form from going to Testing or being published. */
 function readyProblems(form) {
   const p = [];
   if (!form.startAt || !form.endAt) p.push("Set the start and end date and time.");
   else if (form.endAt <= new Date()) p.push("The end date and time is already past.");
   if (!form.fields.some((f) => !f.hidden && !TYPES[f.type].layout)) p.push("Add at least one question.");
+  if (form.kind === "biweekly" && !form.fields.some((f) => !f.hidden && f.type === "activity")) p.push("A Biweekly form needs an Activity question.");
   return p;
 }
 
@@ -352,7 +403,7 @@ const realDate = (s) => {
  * Checks the answers against the form. `files(field, list)` checks upload references and returns
  * the files to store. Returns { answers, problems: { <key>: message } }.
  */
-async function checkAnswers(form, input, files, previous = {}) {
+async function checkAnswers(form, input, files, previous = {}, acts = null) {
   const src = input && typeof input === "object" ? input : {};
   const answers = {};
   const problems = {};
@@ -362,99 +413,152 @@ async function checkAnswers(form, input, files, previous = {}) {
   const own = (f) => !f.showIf || !f.showIf.field || (shown.has(f.showIf.field) && conditionMet(answers[f.showIf.field], f.showIf.values || []));
   for (const f of form.fields) {
     const t = TYPES[f.type];
-    if (!t) continue;
+    if (!t || f.perActivity) continue; // asked for each activity: checked with the Activity question
     if (f.hidden) { if (f.key in previous) answers[f.key] = previous[f.key]; continue; }
     if (f.type === "heading") section = own(f);
     if (!(section && own(f))) continue; // not shown: no answer kept, not required
     shown.add(f.key);
     if (t.layout) continue;
-    let v = src[f.key];
-    const fail = (m) => { problems[f.key] = m; };
-    if (typeof v === "string") v = f.type === "long_text" ? clean(v, 20000) : oneLine(v, 20000);
-    if (isEmpty(v) || (f.type === "rating" && (v === 0 || v === "0"))) {
-      if (f.required) fail("This question needs an answer.");
+    if (f.type === "activity") {
+      await checkActivities(form, f, src[f.key], { files, previous, acts, answers, shown, problems });
       continue;
     }
-    switch (f.type) {
-      case "short_text": case "long_text": {
-        if (typeof v !== "string") { fail("Type an answer."); break; }
-        const most = f.max != null ? f.max : TEXT_MAX[f.type];
-        if (v.length > most) fail(`At most ${most} characters (now ${v.length}).`);
-        else if (f.min != null && v.length < f.min) fail(`At least ${f.min} characters.`);
-        else answers[f.key] = v;
-        break;
-      }
-      case "number": {
-        const n = typeof v === "number" ? v : Number(String(v).replace(/,/g, ""));
-        if (!Number.isFinite(n)) fail("Enter a number.");
-        else if (f.min != null && n < f.min) fail(`The lowest allowed is ${f.min}.`);
-        else if (f.max != null && n > f.max) fail(`The highest allowed is ${f.max}.`);
-        else answers[f.key] = n;
-        break;
-      }
-      case "email":
-        if (typeof v !== "string" || !simpleEmail(v) || v.length > 200) fail("Enter a valid email address.");
-        else answers[f.key] = v.toLowerCase();
-        break;
-      case "phone": {
-        // Checked with each country's real numbering rules (length, valid prefixes); saved as +<country code><number>.
-        const ph = typeof v === "string" && v.length <= 30 ? parsePhoneNumberFromString(v.startsWith("+") ? v : `+${v}`) : null;
-        if (!ph || !ph.isValid()) fail("Enter a valid phone number for the chosen country.");
-        else answers[f.key] = ph.number; // e.g. +919876543210
-        break;
-      }
-      case "date":
-        if (typeof v !== "string" || !realDate(v)) fail("Choose a valid date.");
-        else answers[f.key] = v;
-        break;
-      case "time":
-        if (typeof v !== "string" || !TIME_RE.test(v)) fail("Choose a valid time.");
-        else answers[f.key] = v;
-        break;
-      case "datetime": {
-        // "YYYY-MM-DDTHH:MM" as the person saw it on their clock (worldwide forms: their own time).
-        const m = typeof v === "string" && /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})$/.exec(v);
-        if (!m || !realDate(m[1]) || !TIME_RE.test(m[2])) fail("Choose a valid date and time.");
-        else answers[f.key] = v;
-        break;
-      }
-      case "select": case "radio": {
-        const hit = typeof v === "string" && f.options.find((o) => o.label === v);
-        if (!hit) fail("Choose one of the choices.");
-        else answers[f.key] = hit.label;
-        break;
-      }
-      case "multi_select": case "checkbox": {
-        const list = Array.isArray(v) ? [...new Set(v.map(String))] : null;
-        const labels = f.options.map((o) => o.label);
-        if (!list || list.some((x) => !labels.includes(x))) { fail("Choose from the choices."); break; }
-        if (f.required && !list.length) { fail("Choose at least one."); break; }
-        if (f.min != null && list.length < f.min) fail(`Choose at least ${f.min}.`);
-        else if (f.max != null && list.length > f.max) fail(`Choose at most ${f.max}.`);
-        else answers[f.key] = labels.filter((l) => list.includes(l)); // in the form's order
-        break;
-      }
-      case "yes_no":
-        if (v !== "Yes" && v !== "No") fail("Choose Yes or No.");
-        else answers[f.key] = v;
-        break;
-      case "rating": {
-        const n = Number(v);
-        if (!Number.isInteger(n) || n < 1 || n > (f.max || 5)) fail(`Choose 1 to ${f.max || 5} stars.`);
-        else answers[f.key] = n;
-        break;
-      }
-      case "image": case "video": case "file": {
-        if (!Array.isArray(v)) { fail("Upload the file again."); break; }
-        if (v.length > (f.maxFiles || 1)) { fail(`At most ${f.maxFiles || 1} file${(f.maxFiles || 1) > 1 ? "s" : ""}.`); break; }
-        try { answers[f.key] = await files(f, v); } catch (err) { fail(err.message); }
-        if (f.required && !(answers[f.key] || []).length) fail("Upload a file.");
-        break;
-      }
-      default: break;
-    }
+    const r = await checkValue(f, src[f.key], files);
+    if (r.problem) problems[f.key] = r.problem;
+    else if (r.has) answers[f.key] = r.value;
   }
   return { answers, problems };
+}
+
+/**
+ * The Activity question: a list of activities, each { id, activity (code) | other + name + category (code), answers }.
+ * Each activity's own questions are checked with what applies to it: its category, and conditions on earlier
+ * answers (of the same activity, or of the form above the block). Problems: "<key>" for the whole question,
+ * "<key>:<entry id>:<question key | _activity | _name | _category>" for one activity.
+ */
+async function checkActivities(form, f, v, { files, previous, acts, answers, shown, problems }) {
+  const list = Array.isArray(v) ? v : isEmpty(v) ? [] : null;
+  if (!list) { problems[f.key] = "Choose the activities again."; return; }
+  if (list.length > LIMITS.activities) { problems[f.key] = `At most ${LIMITS.activities} activities in one response.`; return; }
+  if (!list.length) { if (f.required) problems[f.key] = "Add at least one activity."; return; }
+  if (!acts) throw new Error("The activities list wasn't loaded.");
+  const block = form.fields.filter((x) => x.perActivity && TYPES[x.type]);
+  const inBlock = new Set(block.map((x) => x.key));
+  const before = new Map((Array.isArray(previous[f.key]) ? previous[f.key] : []).filter((e) => e && e.id).map((e) => [String(e.id), e]));
+  const ids = new Set();
+  const out = [];
+  for (const raw of list) {
+    const e = raw && typeof raw === "object" ? raw : {};
+    const id = typeof e.id === "string" && /^[A-Za-z0-9_-]{2,24}$/.test(e.id) && !ids.has(e.id) ? e.id : `e${crypto.randomBytes(4).toString("hex")}`;
+    ids.add(id);
+    const pk = (k) => `${f.key}:${id}:${k}`;
+    const prev = before.get(id);
+    const entry = { id, activity: null, other: false, name: "", category: "", categoryName: "", answers: {} };
+    if (e.other) {
+      entry.other = true;
+      entry.name = oneLine(e.name, 200);
+      const cat = acts.catByToken.get(String(e.category || ""));
+      if (!f.allowOther) problems[pk("_activity")] = "Choose an activity from the list.";
+      else if (!entry.name) problems[pk("_name")] = "Type the activity's name.";
+      if (cat) { entry.category = cat.id; entry.categoryName = cat.name; } else if (f.allowOther) problems[pk("_category")] = "Choose the category.";
+    } else {
+      const a = acts.itemByToken.get(String(e.activity || ""));
+      if (!a) problems[pk("_activity")] = "Choose the activity.";
+      else Object.assign(entry, { activity: a.id, name: a.name, category: a.category, categoryName: a.categoryName });
+    }
+    // This activity's questions.
+    const got = e.answers && typeof e.answers === "object" ? e.answers : {};
+    const seen = new Set();
+    let section = true;
+    for (const q of block) {
+      if (q.hidden) { if (prev && prev.answers && q.key in prev.answers) entry.answers[q.key] = prev.answers[q.key]; continue; }
+      const catOk = !(q.categories && q.categories.length) || (!!entry.category && q.categories.map(String).includes(String(entry.category)));
+      const c = q.showIf;
+      const cond = !c || !c.field || (inBlock.has(c.field)
+        ? seen.has(c.field) && conditionMet(entry.answers[c.field], c.values || [])
+        : shown.has(c.field) && conditionMet(answers[c.field], c.values || []));
+      if (q.type === "heading") section = catOk && cond;
+      if (!(section && catOk && cond)) continue;
+      seen.add(q.key);
+      if (TYPES[q.type].layout) continue;
+      const r = await checkValue(q, got[q.key], files);
+      if (r.problem) problems[pk(q.key)] = r.problem;
+      else if (r.has) entry.answers[q.key] = r.value;
+    }
+    out.push(entry);
+  }
+  answers[f.key] = out;
+}
+
+/** One answer against its question. -> { has, value } or { problem }. */
+async function checkValue(f, input, files) {
+  let v = input;
+  if (typeof v === "string") v = f.type === "long_text" ? clean(v, 20000) : oneLine(v, 20000);
+  if (isEmpty(v) || (f.type === "rating" && (v === 0 || v === "0"))) {
+    return f.required ? { problem: "This question needs an answer." } : { has: false };
+  }
+  const fail = (problem) => ({ problem });
+  const ok = (value) => ({ has: true, value });
+  switch (f.type) {
+    case "short_text": case "long_text": {
+      if (typeof v !== "string") return fail("Type an answer.");
+      const most = f.max != null ? f.max : TEXT_MAX[f.type];
+      if (v.length > most) return fail(`At most ${most} characters (now ${v.length}).`);
+      if (f.min != null && v.length < f.min) return fail(`At least ${f.min} characters.`);
+      return ok(v);
+    }
+    case "number": {
+      const n = typeof v === "number" ? v : Number(String(v).replace(/,/g, ""));
+      if (!Number.isFinite(n)) return fail("Enter a number.");
+      if (f.min != null && n < f.min) return fail(`The lowest allowed is ${f.min}.`);
+      if (f.max != null && n > f.max) return fail(`The highest allowed is ${f.max}.`);
+      return ok(n);
+    }
+    case "email":
+      return typeof v !== "string" || !simpleEmail(v) || v.length > 200 ? fail("Enter a valid email address.") : ok(v.toLowerCase());
+    case "phone": {
+      // Checked with each country's real numbering rules (length, valid prefixes); saved as +<country code><number>.
+      const ph = typeof v === "string" && v.length <= 30 ? parsePhoneNumberFromString(v.startsWith("+") ? v : `+${v}`) : null;
+      return !ph || !ph.isValid() ? fail("Enter a valid phone number for the chosen country.") : ok(ph.number); // e.g. +919876543210
+    }
+    case "date":
+      return typeof v !== "string" || !realDate(v) ? fail("Choose a valid date.") : ok(v);
+    case "time":
+      return typeof v !== "string" || !TIME_RE.test(v) ? fail("Choose a valid time.") : ok(v);
+    case "datetime": {
+      // "YYYY-MM-DDTHH:MM" as the person saw it on their clock (worldwide forms: their own time).
+      const m = typeof v === "string" && /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})$/.exec(v);
+      return !m || !realDate(m[1]) || !TIME_RE.test(m[2]) ? fail("Choose a valid date and time.") : ok(v);
+    }
+    case "select": case "radio": {
+      const hit = typeof v === "string" && f.options.find((o) => o.label === v);
+      return hit ? ok(hit.label) : fail("Choose one of the choices.");
+    }
+    case "multi_select": case "checkbox": {
+      const list = Array.isArray(v) ? [...new Set(v.map(String))] : null;
+      const labels = f.options.map((o) => o.label);
+      if (!list || list.some((x) => !labels.includes(x))) return fail("Choose from the choices.");
+      if (f.required && !list.length) return fail("Choose at least one.");
+      if (f.min != null && list.length < f.min) return fail(`Choose at least ${f.min}.`);
+      if (f.max != null && list.length > f.max) return fail(`Choose at most ${f.max}.`);
+      return ok(labels.filter((l) => list.includes(l))); // in the form's order
+    }
+    case "yes_no":
+      return v !== "Yes" && v !== "No" ? fail("Choose Yes or No.") : ok(v);
+    case "rating": {
+      const n = Number(v);
+      return !Number.isInteger(n) || n < 1 || n > (f.max || 5) ? fail(`Choose 1 to ${f.max || 5} stars.`) : ok(n);
+    }
+    case "image": case "video": case "file": {
+      if (!Array.isArray(v)) return fail("Upload the file again.");
+      if (v.length > (f.maxFiles || 1)) return fail(`At most ${f.maxFiles || 1} file${(f.maxFiles || 1) > 1 ? "s" : ""}.`);
+      let list;
+      try { list = await files(f, v); } catch (err) { return fail(err.message); }
+      if (f.required && !list.length) return fail("Upload a file.");
+      return ok(list);
+    }
+    default: return { has: false };
+  }
 }
 
 // ---------- Uploads ----------
@@ -507,9 +611,48 @@ function checkUpload(buffer, fileName, rules) {
 
 const hash = (s) => crypto.createHash("sha256").update(String(s)).digest("hex");
 const randomKey = () => crypto.randomBytes(24).toString("base64url");
+/** A fixed code for a database id on the form page (always the same for one id; the id can't be read from it). */
+const publicId = (kind, id) => crypto.createHmac("sha256", linkSecret()).update(`${kind}:${id}`).digest("base64url").slice(0, 16);
+
+// ---------- Saved answers ----------
+/** An Activity question's answer: the list of activities (each with its own answers). */
+const isEntryList = (v) => Array.isArray(v) && v.length > 0 && v.every((e) => e && typeof e === "object" && !e.upload && e.answers && typeof e.answers === "object");
+const isFileList = (v) => Array.isArray(v) && v.length > 0 && v[0] && typeof v[0] === "object" && !!v[0].upload;
+/** Ids of every uploaded file in a response's answers (also those of each activity). */
+function uploadIdsOf(answers) {
+  const out = [];
+  for (const v of Object.values(answers || {})) {
+    if (isEntryList(v)) for (const e of v) out.push(...uploadIdsOf(e.answers));
+    else if (Array.isArray(v)) for (const x of v) if (x && x.upload) out.push(String(x.upload));
+  }
+  return out;
+}
+/** Keys of the questions answered in a response (also those answered for an activity). */
+function answeredKeysOf(answers, into = new Set()) {
+  for (const [k, v] of Object.entries(answers || {})) {
+    if (isEmpty(v)) continue;
+    into.add(k);
+    if (isEntryList(v)) for (const e of v) answeredKeysOf(e.answers, into);
+  }
+  return into;
+}
+/**
+ * The files of one upload question in a response: [{ file, activity }]. A question asked for each activity
+ * gives the files of every activity (activity = its name).
+ */
+function filesOf(form, answers, field) {
+  const a = answers || {};
+  if (!field.perActivity) return (Array.isArray(a[field.key]) ? a[field.key] : []).filter((x) => x && x.upload).map((file) => ({ file, activity: "" }));
+  const act = form.fields.find((x) => x.type === "activity");
+  const out = [];
+  for (const e of act && isEntryList(a[act.key]) ? a[act.key] : []) {
+    for (const file of Array.isArray(e.answers[field.key]) ? e.answers[field.key] : []) if (file && file.upload) out.push({ file, activity: e.name || "" });
+  }
+  return out;
+}
 
 module.exports = {
-  TYPES, LIMITS, CONDITION_SOURCES, shownKeys, meta, parseForm, readyProblems, stateOf,
+  TYPES, KINDS, LIMITS, CONDITION_SOURCES, shownKeys, meta, parseForm, readyProblems, stateOf,
   personalToken, readToken, formLink, personalLink, emailKeyOf, simpleEmail, newCode, isCode, seal, unseal,
-  checkAnswers, uploadRules, checkUpload, hash, randomKey,
+  checkAnswers, uploadRules, checkUpload, hash, randomKey, publicId, isEntryList, isFileList, uploadIdsOf, answeredKeysOf, filesOf,
 };

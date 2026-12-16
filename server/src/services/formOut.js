@@ -4,11 +4,16 @@ const FormUpload = require("../models/FormUpload");
 const Jamaat = require("../models/Jamaat");
 const Jamiat = require("../models/Jamiat");
 const storage = require("./storage");
+const F = require("./forms");
 
-/** The whole form as people saw it (headings, help, choices), to show a response like the filled form. */
-const layoutOf = (form) => form.fields.map((x) => ({
+/**
+ * The whole form as people saw it (headings, help, choices), to show a response like the filled form.
+ * catNames (id -> name): the categories a question asked for each activity is shown for.
+ */
+const layoutOf = (form, catNames = new Map()) => form.fields.map((x) => ({
   key: x.key, type: x.type, label: x.label, help: x.help || "", required: !!x.required, hidden: !!x.hidden,
   options: x.options ? x.options.map((o) => o.label) : undefined, max: x.max,
+  ...(x.perActivity ? { perActivity: true, categories: (x.categories || []).map((c) => catNames.get(String(c)) || "") } : {}),
 }));
 
 const topImageOf = (form) => (form.topImage && form.topImage.url ? storage.signedUrl(form.topImage) : "");
@@ -28,13 +33,20 @@ async function responsesOut(list, { hours } = {}) {
   const jmName = new Map(jms.map((x) => [String(x._id), x.name]));
   const jtName = new Map(jts.map((x) => [String(x._id), x.name]));
   const upOf = new Map(ups.map((u) => [String(u._id), u]));
-  return list.map((r) => {
+  // Files -> signed links; activities -> { name, category, other, answers } (no ids).
+  const show = (src) => {
     const answers = {};
-    for (const [k, v] of Object.entries(r.answers || {})) {
-      if (Array.isArray(v) && v.length && v[0] && typeof v[0] === "object" && v[0].upload) {
+    for (const [k, v] of Object.entries(src || {})) {
+      if (F.isFileList(v)) {
         answers[k] = v.map((x) => { const u = upOf.get(String(x.upload)); return { name: x.name, size: x.size, type: x.type, url: u ? storage.signedUrl(u, hours) : "" }; });
+      } else if (F.isEntryList(v)) {
+        answers[k] = v.map((e) => ({ activity: true, name: e.name || "", category: e.categoryName || "", other: !!e.other, answers: show(e.answers) }));
       } else answers[k] = v;
     }
+    return answers;
+  };
+  return list.map((r) => {
+    const answers = show(r.answers);
     return {
       submittedAt: r.createdAt, editedAt: r.editedAt || null, edits: r.edits || 0,
       email: r.email || "", name: r.name || "", verified: !!r.verified, via: r.via, isTest: !!r.isTest,

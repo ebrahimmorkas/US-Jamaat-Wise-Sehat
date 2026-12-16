@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import FormView, { fmtWhen, myZone, phoneOk, phoneValue, shownKeys } from "./components/FormView";
+import FormView, { activityShown, entriesOf, fmtWhen, myZone, phoneOk, phoneValue, shownKeys } from "./components/FormView";
 import LoginPage from "./components/LoginPage";
 import { CheckIcon, ChevronLeft, ClockIcon, InfoIcon, LockIcon, MoonIcon, SunIcon, UsersIcon, WarnIcon } from "./components/Icons";
 import { fillGet, fillSubmit, fillUpload, isServerStarting } from "./lib/api";
@@ -11,6 +11,35 @@ import { useAuth } from "./hooks/useAuth";
 const keyStore = (id) => `form-edit:${id}`;
 const readKey = (id) => { try { return localStorage.getItem(keyStore(id)) || ""; } catch { return ""; } };
 const saveKey = (id, k) => { try { localStorage.setItem(keyStore(id), k); } catch { /* private mode */ } };
+
+const UPLOADS = ["image", "video", "file"];
+const isEmptyAnswer = (f, v) => v == null || v === "" || (Array.isArray(v) && !v.length) || (f.type === "phone" && !phoneValue(v));
+/** Quick check of one answer (the server checks everything again): a message, or "". */
+function problemOf(f, v) {
+  const empty = isEmptyAnswer(f, v);
+  if (Array.isArray(v) && v.some((x) => x && x.error)) return "Remove the file that couldn't be uploaded.";
+  if (f.required && empty) return "This question needs an answer.";
+  if (empty) return "";
+  if (f.type === "phone" && !phoneOk(v)) return "Enter a valid phone number for the chosen country.";
+  if (f.type === "short_text" || f.type === "long_text") {
+    const n = String(v).trim().length;
+    if (f.min != null && n < f.min) return `Write at least ${f.min} characters (now ${n}).`;
+    if (f.max != null && n > f.max) return `Write at most ${f.max} characters (now ${n}).`;
+  }
+  if (f.type === "number") {
+    const n = Number(v);
+    if (!Number.isFinite(n)) return "Enter a number.";
+    if (f.min != null && n < f.min) return `The number must be ${f.min} or more.`;
+    if (f.max != null && n > f.max) return `The number must be ${f.max} or less.`;
+  }
+  return "";
+}
+/** One answer as it is sent (undefined = nothing to send). */
+function sendValue(f, v) {
+  if (v == null || v === "") return undefined;
+  if (f.type === "phone") return phoneValue(v) || undefined;
+  return Array.isArray(v) && UPLOADS.includes(f.type) ? v.map((x) => (x.token ? { id: x.id, token: x.token } : { id: x.id })) : v;
+}
 
 const MESSAGES = {
   NOT_STARTED: { icon: <ClockIcon />, title: "This form isn't open yet" },
@@ -67,23 +96,25 @@ export default function FormFillPage({ id, theme, onToggleTheme }) {
     return () => window.removeEventListener("beforeunload", onLeave);
   }, [dirty]);
 
-  const set = (key, v) => {
-    setValues((s) => ({ ...s, [key]: v }));
-    if (problems[key]) setProblems((p) => {
-      const n = { ...p }; delete n[key];
+  // v: the value, or a function of the old one. pkey: the problem it fixes (an activity's own answer has its own).
+  const set = (key, v, pkey = key) => {
+    setValues((s) => ({ ...s, [key]: typeof v === "function" ? v(s[key]) : v }));
+    if (problems[pkey] || problems[key]) setProblems((p) => {
+      const n = { ...p }; delete n[pkey]; delete n[key];
       if (!Object.values(n).some(Boolean)) setError(""); // every highlighted answer fixed
       return n;
     });
   };
 
-  const onUpload = async (f, file) => {
+  // change(fn): changes the file list of that question (at the top of the form, or inside one activity).
+  const onUpload = async (f, file, change) => {
     const tmp = `tmp-${Math.random().toString(36).slice(2)}`;
     const preview = f.type === "image" || f.type === "video" ? URL.createObjectURL(file) : "";
-    const patch = (fn) => setValues((s) => ({ ...s, [f.key]: (s[f.key] || []).map((x) => (x.tmp === tmp ? fn(x) : x)) }));
+    const patch = (fn) => change((list) => list.map((x) => (x.tmp === tmp ? fn(x) : x)));
     const ext = (/\.([a-z0-9]+)$/i.exec(file.name) || [])[1];
     const bad = !ext || !(f.accept || []).includes(ext.toLowerCase()) ? `This type of file isn't allowed here (${(f.accept || []).join(", ")}).`
       : file.size > f.maxMb * 1024 * 1024 ? `Too large: the limit is ${f.maxMb} MB.` : "";
-    setValues((s) => ({ ...s, [f.key]: [...(s[f.key] || []), { tmp, name: file.name, size: file.size, preview, progress: bad ? null : 0, error: bad }] }));
+    change((list) => [...list, { tmp, name: file.name, size: file.size, preview, progress: bad ? null : 0, error: bad }]);
     if (bad) return;
     uploads.current += 1;
     try {
@@ -93,9 +124,9 @@ export default function FormFillPage({ id, theme, onToggleTheme }) {
       patch((x) => ({ ...x, error: err.message, progress: null }));
     } finally { uploads.current -= 1; }
   };
-  const onRemoveFile = (f, item) => {
+  const onRemoveFile = (f, item, change) => {
     if (item.preview) URL.revokeObjectURL(item.preview);
-    setValues((s) => ({ ...s, [f.key]: (s[f.key] || []).filter((x) => x !== item) }));
+    change((list) => list.filter((x) => x !== item));
   };
 
   const submit = async (e) => {
@@ -104,25 +135,33 @@ export default function FormFillPage({ id, theme, onToggleTheme }) {
     const form = data.form;
     // Quick checks here; the server checks everything again. Questions hidden by a condition are skipped.
     const shown = shownKeys(form.fields, values);
+    const block = form.fields.filter((f) => f.perActivity);
+    const isLayoutType = (f) => ["heading", "paragraph"].includes(f.type);
     const p = {};
     for (const f of form.fields) {
-      if (!shown.has(f.key)) continue;
+      if (!shown.has(f.key) || isLayoutType(f)) continue;
       const v = values[f.key];
-      if (["heading", "paragraph"].includes(f.type)) continue;
-      const empty = v == null || v === "" || (Array.isArray(v) && !v.length) || (f.type === "phone" && !phoneValue(v));
-      if (Array.isArray(v) && v.some((x) => x.error)) p[f.key] = "Remove the file that couldn't be uploaded.";
-      else if (f.required && empty) p[f.key] = "This question needs an answer.";
-      else if (f.type === "phone" && !empty && !phoneOk(v)) p[f.key] = "Enter a valid phone number for the chosen country.";
-      else if (!empty && (f.type === "short_text" || f.type === "long_text")) {
-        const n = String(v).trim().length;
-        if (f.min != null && n < f.min) p[f.key] = `Write at least ${f.min} characters (now ${n}).`;
-        else if (f.max != null && n > f.max) p[f.key] = `Write at most ${f.max} characters (now ${n}).`;
-      } else if (!empty && f.type === "number") {
-        const n = Number(v);
-        if (!Number.isFinite(n)) p[f.key] = "Enter a number.";
-        else if (f.min != null && n < f.min) p[f.key] = `The number must be ${f.min} or more.`;
-        else if (f.max != null && n > f.max) p[f.key] = `The number must be ${f.max} or less.`;
+      if (f.type === "activity") {
+        // Activities typed so far (an empty card left untouched doesn't count).
+        const list = entriesOf(v).filter((e) => Array.isArray(v) || e.activity || e.other);
+        if (f.required && !list.length) p[f.key] = "Add at least one activity.";
+        for (const e of list) {
+          const pk = (k) => `${f.key}:${e.id}:${k}`;
+          if (e.other) {
+            if (!String(e.name || "").trim()) p[pk("_name")] = "Type the activity's name.";
+            if (!e.category) p[pk("_category")] = "Choose the category.";
+          } else if (!e.activity) p[pk("_activity")] = "Choose the activity.";
+          const inside = activityShown(block, e, values, shown, form.lists);
+          for (const q of block) {
+            if (!inside.has(q.key) || isLayoutType(q)) continue;
+            const m = problemOf(q, (e.answers || {})[q.key]);
+            if (m) p[pk(q.key)] = m;
+          }
+        }
+        continue;
       }
+      const m = problemOf(f, v);
+      if (m) p[f.key] = m;
     }
     if (data.me.needJamaat && (!place.jamiat || !place.jamaat)) p._jamaat = "Choose your Jamiat and Jamaat.";
     if (data.me.needEmail && !editing && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email.trim())) p._email = "Enter a valid email address.";
@@ -131,8 +170,20 @@ export default function FormFillPage({ id, theme, onToggleTheme }) {
     for (const f of form.fields) {
       const v = values[f.key];
       if (v == null || v === "" || !shown.has(f.key)) continue;
-      if (f.type === "phone") { const ph = phoneValue(v); if (ph) answers[f.key] = ph; continue; }
-      answers[f.key] = Array.isArray(v) && ["image", "video", "file"].includes(f.type) ? v.map((x) => (x.token ? { id: x.id, token: x.token } : { id: x.id })) : v;
+      if (f.type === "activity") {
+        answers[f.key] = entriesOf(v).filter((e) => Array.isArray(v) || e.activity || e.other).map((e) => {
+          const inside = activityShown(block, e, values, shown, form.lists);
+          const own = {};
+          for (const q of block) {
+            const x = inside.has(q.key) && !isLayoutType(q) ? sendValue(q, (e.answers || {})[q.key]) : undefined;
+            if (x !== undefined) own[q.key] = x;
+          }
+          return e.other ? { id: e.id, other: true, name: String(e.name || "").trim(), category: e.category, answers: own } : { id: e.id, activity: e.activity, answers: own };
+        });
+        continue;
+      }
+      const x = sendValue(f, v);
+      if (x !== undefined) answers[f.key] = x;
     }
     setBusy(true); setError("");
     try {
@@ -148,8 +199,11 @@ export default function FormFillPage({ id, theme, onToggleTheme }) {
   const showProblems = (p) => {
     setProblems(p);
     setError(`Please check ${Object.keys(p).length === 1 ? "the highlighted answer" : `the ${Object.keys(p).length} highlighted answers`}.`);
-    const first = data.form.fields.find((f) => p[f.key]);
-    const el = document.getElementById(p._email ? "fv-email" : p._jamaat ? "fv-place" : first ? `q-${first.key}` : "");
+    // The first highlighted question (inside an activity: that question, or the activity's card).
+    const first = Object.keys(p).find((k) => !k.startsWith("_") && p[k]);
+    const parts = first ? first.split(":") : [];
+    const target = parts.length === 3 ? (document.getElementById(`q-${parts.join("-")}`) ? `q-${parts.join("-")}` : `q-${parts[0]}-${parts[1]}`) : first ? `q-${first}` : "";
+    const el = document.getElementById(p._email ? "fv-email" : p._jamaat ? "fv-place" : target);
     if (el) el.scrollIntoView({ behavior: "smooth", block: "center" });
   };
 

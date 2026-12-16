@@ -57,6 +57,12 @@ const fieldSchema = new mongoose.Schema(
     // Shown only when an earlier choice question has one of these answers (none = always shown).
     // On a section heading it shows / hides the whole section (until the next heading).
     showIf: { type: new mongoose.Schema({ field: String, values: [String] }, { _id: false }), default: undefined },
+    // Biweekly forms. Activity question: "Other (not in the list)" allowed.
+    allowOther: { type: Boolean, default: undefined },
+    // Asked for each activity (the questions right under the Activity question), only for activities of these
+    // categories (ActivityCategory ids; empty = every category). A heading's categories cover its section.
+    perActivity: { type: Boolean, default: undefined },
+    categories: { type: [String], default: undefined },
   },
   { _id: false }
 );
@@ -65,6 +71,8 @@ const formSchema = new mongoose.Schema(
   {
     // Random public code used in links (/f/<code>) so the database id is never shown.
     code: { type: String, unique: true, sparse: true },
+    // normal, or biweekly (an Activity question; questions asked for each activity). Chosen when made; never changes.
+    kind: { type: String, enum: ["normal", "biweekly"], default: "normal" },
     title: { type: String, required: true, trim: true, maxlength: 200 },
     description: { type: String, trim: true, maxlength: 5000, default: "" },
     topImage: { type: fileSchema, default: undefined },
