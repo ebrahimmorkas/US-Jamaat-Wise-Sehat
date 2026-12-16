@@ -164,8 +164,16 @@ function answerText(v) {
 async function sendResponseCopy(form, r, { edited = false, jamaatName = "", byJc = null } = {}) {
   if (!form.sendCopy || r.isTest || !r.email || !F.simpleEmail(r.email)) return;
   const e = mail.esc;
-  const rows = form.fields.filter((f) => !f.hidden && !isLayout(f))
-    .map((f) => `<tr><td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;vertical-align:top;color:#475569;width:40%">${e(f.label || "")}</td><td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;vertical-align:top">${e(answerText((r.answers || {})[f.key])).replace(/\n/g, "<br>") || "<span style=\"color:#94a3b8\">—</span>"}</td></tr>`)
+  const cell = "padding:8px 10px;border-bottom:1px solid #e2e8f0;vertical-align:top";
+  const row = (label, v, indent) => `<tr><td style="${cell};color:#475569;width:40%${indent ? ";padding-left:26px" : ""}">${e(label || "")}</td><td style="${cell}">${e(answerText(v)).replace(/\n/g, "<br>") || "<span style=\"color:#94a3b8\">—</span>"}</td></tr>`;
+  // Biweekly forms: each activity, then the answers given for it.
+  const perActivity = form.fields.filter((f) => f.perActivity && !f.hidden && !isLayout(f));
+  const activityRows = (f, list) => (Array.isArray(list) && list.length ? list : []).map((a, i) => (
+    `<tr><td colspan="2" style="${cell};background:#f1f5f9"><b>${e(f.label || "Activity")} ${i + 1}: ${e(a.name || "")}</b>${a.categoryName ? ` <span style="color:#475569">(${e(a.categoryName)}${a.other ? ", not in the list" : ""})</span>` : ""}</td></tr>`
+    + perActivity.filter((q) => q.key in (a.answers || {})).map((q) => row(q.label, a.answers[q.key], true)).join("")
+  )).join("") || row(f.label, "");
+  const rows = form.fields.filter((f) => !f.hidden && !isLayout(f) && !f.perActivity)
+    .map((f) => (f.type === "activity" ? activityRows(f, (r.answers || {})[f.key]) : row(f.label, (r.answers || {})[f.key])))
     .join("");
   const when = mail.emailTime(edited ? r.editedAt || new Date() : r.createdAt || new Date());
   const html = `<p>${edited ? "Your response was changed" : "Thank you, your response was received"} on ${e(when)}.${jamaatName ? ` Jamaat: <b>${e(jamaatName)}</b>.` : ""}</p>`

@@ -30,6 +30,7 @@ const storage = require("../services/storage");
 const config = require("../config");
 const F = require("../services/forms");
 const reminders = require("../services/reminders");
+const A = require("../services/formActivities");
 
 const router = express.Router();
 router.use((req, res, next) => {
@@ -152,10 +153,14 @@ const publicField = (f) => ({
   key: f.key, type: f.type, label: f.label, help: f.help, placeholder: f.placeholder, required: f.required,
   options: f.options ? f.options.map((o) => o.label) : undefined, min: f.min, max: f.max, maxFiles: f.maxFiles,
   ...(f.showIf && f.showIf.field ? { showIf: { field: f.showIf.field, values: f.showIf.values } } : {}),
+  ...(f.type === "activity" ? { allowOther: f.allowOther !== false } : {}),
+  ...(f.perActivity ? { perActivity: true, categories: (f.categories || []).map(A.pubCat) } : {}),
 });
-function publicForm(f) {
+/** acts = A.context(...) for a Biweekly form: its Activity question lists them. */
+function publicForm(f, acts) {
   return {
-    id: f.code, title: f.title, description: f.description || "",
+    id: f.code, kind: f.kind || "normal", title: f.title, description: f.description || "",
+    ...(acts ? { lists: A.publicLists(acts) } : {}),
     topImage: f.topImage && f.topImage.url ? storage.signedUrl(f.topImage) : "",
     startAt: f.startAt, endAt: f.endAt, status: f.stage, access: f.access,
     maxPerPerson: f.maxPerPerson, allowEdit: !!f.allowEdit, sendCopy: !!f.sendCopy,
@@ -192,8 +197,9 @@ router.get("/:code", async (req, res, next) => {
     }
     const used = await usedCount(form, who);
     const mine = form.allowEdit ? await earlier(form, who, String(req.get("x-edit-key") || "")) : [];
+    const acts = A.activityField(form) ? await A.context(form) : null;
     res.json({
-      form: publicForm(form),
+      form: publicForm(form, acts),
       me: {
         email: who.email, name: who.name, emailLocked: who.emailLocked, needEmail: who.needEmail, isTest: who.isTest,
         jamiat: who.place ? who.place.jamiatName : "", jamaat: who.place ? who.place.jamaatName : "", needJamaat: who.needJamaat,
@@ -215,10 +221,12 @@ router.get("/:code", async (req, res, next) => {
 });
 
 // Files in an answer, as the browser shows them (name and size; the file itself stays private).
+// Activities: codes instead of ids, and each activity's own answers the same way.
 function filesForBrowser(answers) {
   const out = {};
   for (const [k, v] of Object.entries(answers || {})) {
-    out[k] = Array.isArray(v) && v.length && v[0] && typeof v[0] === "object" && v[0].upload ? v.map((x) => ({ id: F.seal(x.upload), name: x.name, size: x.size, type: x.type })) : v;
+    out[k] = F.isFileList(v) ? v.map((x) => ({ id: F.seal(x.upload), name: x.name, size: x.size, type: x.type }))
+      : F.isEntryList(v) ? v.map((e) => A.entryForBrowser(e, filesForBrowser)) : v;
   }
   return out;
 }
@@ -300,13 +308,14 @@ router.post("/:code/submit", submitLimiter, async (req, res, next) => {
       }
       return out;
     };
-    const { answers, problems } = await F.checkAnswers(form, body.answers, files, existing ? existing.answers : {});
+    const acts = A.activityField(form) ? await A.context(form, existing ? existing.answers : null) : null;
+    const { answers, problems } = await F.checkAnswers(form, body.answers, files, existing ? existing.answers : {}, acts);
     if (Object.keys(problems).length) return res.status(400).json({ error: "Some answers need attention.", problems });
 
     let r;
     let editKey;
     if (existing) {
-      const before = new Set(Object.values(existing.answers || {}).flat().filter((x) => x && x.upload).map((x) => String(x.upload)));
+      const before = new Set(F.uploadIdsOf(existing.answers)); // also the files of each activity
       existing.answers = answers;
       existing.jamiat = where.jamiat;
       existing.jamaat = where.jamaat;

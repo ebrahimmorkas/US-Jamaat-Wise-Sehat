@@ -232,7 +232,8 @@ async function photosOf(req, form) {
     .sort({ createdAt: 1 }).select("jamaat answers createdAt").lean();
   const fields = photoFields(form);
   const ids = [];
-  for (const r of responses) for (const fl of fields) for (const a of (r.answers || {})[fl.key] || []) if (a && a.upload) ids.push(a.upload);
+  // (a photo question asked for each activity: the photos of every activity)
+  for (const r of responses) for (const fl of fields) for (const { file } of F.filesOf(form, r.answers, fl)) ids.push(file.upload);
   const [ups, added, picks, notes] = await Promise.all([
     FormUpload.find({ _id: { $in: ids }, form: form._id, kind: "image", response: { $ne: null }, reportStatus: { $ne: "D" } }).select("fileId filePath url endpoint name type size response createdAt").lean(),
     FormUpload.find({ form: form._id, report: true, kind: "image", jamaat: { $in: jms.map((j) => j._id) }, reportStatus: { $ne: "D" } })
@@ -250,9 +251,9 @@ async function photosOf(req, form) {
     for (const r of responses) {
       if (String(r.jamaat) !== String(j._id)) continue;
       for (const fl of fields) {
-        for (const a of (r.answers || {})[fl.key] || []) {
-          const u = a && a.upload && upOf.get(String(a.upload));
-          if (u && String(u.response) === String(r._id)) photos.push({ ...u, field: fl.label, at: r.createdAt });
+        for (const { file, activity } of F.filesOf(form, r.answers, fl)) {
+          const u = upOf.get(String(file.upload));
+          if (u && String(u.response) === String(r._id)) photos.push({ ...u, field: activity ? `${fl.label} · ${activity}` : fl.label, at: r.createdAt });
         }
       }
     }

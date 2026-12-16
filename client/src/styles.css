@@ -2530,3 +2530,34 @@ textarea.input.kanz-input { min-height: 96px; resize: vertical; }
 .act-desc-cell { white-space: pre-line; max-width: 420px; font-size: 13px; color: var(--ink-2); }
 .act-table td.cell-main { min-width: 180px; }
 .act-table .user-sub { display: block; }
+
+/* ---------- Biweekly forms: the Activity question and the questions asked for each activity ---------- */
+.kind-pill { margin-left: 8px; vertical-align: middle; font-size: 11px; }
+.kind-overlay { background: color-mix(in srgb, var(--bg) 70%, transparent); align-items: center; justify-content: center; padding: 16px; }
+.kind-dialog { width: min(520px, 100%); padding: 22px 22px 4px; display: flex; flex-direction: column; gap: 10px; }
+.kind-dialog h2 { font-size: 18px; margin: 0; }
+.kind-dialog .confirm-actions { padding: 10px 0 18px; }
+/* builder */
+.q-slot { display: flex; flex-direction: column; gap: 10px; }
+.q-card.is-activity { border-left-color: var(--s-info); background: color-mix(in srgb, var(--soft-info) 45%, var(--surface)); }
+.q-card.is-per { margin-left: 26px; border-left-color: var(--s-info); border-left-style: dashed; }
+.q-type-fixed { font-size: 13px; font-weight: 700; color: var(--t-info, var(--s-info)); }
+.q-per { display: flex; flex-direction: column; gap: 6px; border-top: 1px dashed var(--border); padding-top: 8px; }
+.add-in-block { margin-left: 26px; max-width: 420px; }
+.act-preview { display: flex; flex-direction: column; gap: 6px; }
+.act-preview select { max-width: 420px; }
+/* filling */
+.fv-acts { display: flex; flex-direction: column; gap: 12px; }
+.fv-act { border: 1px solid var(--border); border-left: 3px solid var(--s-info); border-radius: 10px; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; background: var(--surface-2); }
+.fv-act .fv-q { background: var(--surface); }
+.fv-act-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.fv-act-name { color: var(--ink-2); font-weight: 600; overflow-wrap: anywhere; }
+.fv-act-remove { margin-left: auto; color: var(--s-bad, #b42323); }
+.fv-act-search { max-width: 420px; }
+.fv-act-desc { margin: 0; color: var(--ink-2); font-size: 13.5px; white-space: pre-wrap; }
+.fv-act-other { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; }
+.fv-act-section { margin-top: 2px; }
+.fv-act-add { align-self: flex-start; }
+.rs-acts { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.rs-acts .rs-tag { padding: 2px 8px; font-size: 12px; }
+.rs-act .fv-act-head .pill { font-size: 11px; }

@@ -16,6 +16,9 @@ const STATE = {
 /** One answer for the table / the detail view. */
 function Answer({ v, col, full }) {
   if (v == null || v === "" || (Array.isArray(v) && !v.length)) return <span className="muted">—</span>;
+  if (col.type === "activity" && Array.isArray(v)) {
+    return <span className="rs-acts">{v.map((e, i) => <span key={i} className="rs-tag" title={e.category}>{e.name || "—"}{e.other ? " (Other)" : ""}</span>)}</span>;
+  }
   if (Array.isArray(v) && typeof v[0] === "object") {
     return (
       <span className="rs-files">
@@ -36,6 +39,37 @@ function Answer({ v, col, full }) {
 }
 
 const empty = (v) => v == null || v === "" || (Array.isArray(v) && !v.length);
+
+/**
+ * The activities of a Biweekly form's Activity question: one card each, with the questions asked for it
+ * (those for its category; a question it skipped because of a condition is left out).
+ */
+function FilledActivities({ v, block, n }) {
+  if (empty(v)) return <p className="rs-none">No activity</p>;
+  return v.map((e, i) => {
+    let m = 0;
+    const applies = (q) => !(q.categories && q.categories.length) || q.categories.includes(e.category);
+    return (
+      <div key={i} className="fv-act rs-act">
+        <div className="fv-act-head"><b>Activity {i + 1}</b><span className="fv-act-name">{e.name || "—"}</span>
+          {e.category && <span className="pill na">{e.category}</span>}{e.other && <span className="pill warn">Other (not in the list)</span>}</div>
+        {block.map((q) => {
+          const a = (e.answers || {})[q.key];
+          if (q.type === "heading" || q.type === "paragraph") return null;
+          if (empty(a) && (q.hidden || !applies(q))) return null;
+          m += 1;
+          return (
+            <section key={q.key} className="fv-q rs-q">
+              <div className="fv-label"><span className="fv-n">{n}.{m}</span> {q.label}{q.required && <span className="fv-star"> *</span>}
+                {q.hidden && <span className="pill na rs-removed">Question removed later</span>}</div>
+              <FilledAnswer f={q} v={a} />
+            </section>
+          );
+        })}
+      </div>
+    );
+  });
+}
 
 /** One answer drawn the way the person saw the question while filling it (read-only). */
 function FilledAnswer({ f, v }) {
@@ -142,6 +176,7 @@ export function ResponseView({ form, row, n, total, onPrev, onNext, onClose }) {
                   {form.description && <p className="fv-desc">{form.description}</p>}
                 </div>
                 {fields.map((f) => {
+                  if (f.perActivity) return null; // shown inside each activity
                   const v = row.answers[f.key];
                   if (f.type === "heading" || f.type === "info") {
                     if (f.hidden) return null;
@@ -156,7 +191,7 @@ export function ResponseView({ form, row, n, total, onPrev, onNext, onClose }) {
                       <div className="fv-label">{!f.hidden && <span className="fv-n">{q}.</span>} {f.label}{f.required && <span className="fv-star"> *</span>}
                         {f.hidden && <span className="pill na rs-removed">Question removed later</span>}</div>
                       {f.help && <p className="fv-help">{f.help}</p>}
-                      <FilledAnswer f={f} v={v} />
+                      {f.type === "activity" ? <FilledActivities v={v} block={fields.filter((x) => x.perActivity)} n={q} /> : <FilledAnswer f={f} v={v} />}
                     </section>
                   );
                 })}

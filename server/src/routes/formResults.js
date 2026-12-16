@@ -26,6 +26,7 @@ const { InputError, sendError } = require("../lib/validate");
 const { notDeleted } = require("../lib/softDelete");
 const F = require("../services/forms");
 const { layoutOf, topImageOf, responsesOut } = require("../services/formOut");
+const A = require("../services/formActivities");
 const EmailTemplate = require("../models/EmailTemplate");
 const reminders = require("../services/reminders");
 
@@ -127,8 +128,13 @@ async function reminderList(form) {
   return list.map(({ i, ...r }, n) => ({ n: n + 1, ...r }));
 }
 
-/** Questions shown as columns: every non-layout question, plus hidden ones (they keep their answers). */
-const columnsOf = (form) => form.fields.filter((x) => !F.TYPES[x.type].layout).map((x) => ({ key: x.key, label: x.label, type: x.type, hidden: !!x.hidden, max: x.max }));
+/**
+ * Questions shown as columns: every non-layout question, plus hidden ones (they keep their answers).
+ * Questions asked for each activity are not columns: they are in each activity (response view, Excel "Activities").
+ */
+const column = (x) => ({ key: x.key, label: x.label, type: x.type, hidden: !!x.hidden, max: x.max });
+const columnsOf = (form) => form.fields.filter((x) => !F.TYPES[x.type].layout && !x.perActivity).map(column);
+const activityColumnsOf = (form) => form.fields.filter((x) => !F.TYPES[x.type].layout && x.perActivity).map(column);
 /** The responses this person may see, with names and file links. */
 async function loadRows(req, form, q) {
   const match = { form: form._id, ...(await scopeOf(req)) };
@@ -157,7 +163,7 @@ router.get("/:code", async (req, res, next) => {
     for (const r of all) if (r.jamiat) (places[r.jamiat] = places[r.jamiat] || new Set()).add(r.jamaat);
     res.json({
       form: { id: form.code, title: form.title, description: form.description || "", status: form.stage, state: F.stateOf(form), startAt: form.startAt, endAt: form.endAt, columns: columnsOf(form),
-        fields: layoutOf(form), topImage: topImageOf(form) },
+        fields: layoutOf(form, await A.categoryNames()), topImage: topImageOf(form) },
       rows,
       total: all.length,
       places: Object.keys(places).sort().map((j) => ({ jamiat: j, jamaats: [...places[j]].sort() })),
@@ -272,11 +278,20 @@ router.post("/:code/remind", async (req, res, next) => {
 });
 
 /** An answer as text for Excel. */
+const activityText = (e) => `${e.name || "(no name)"}${e.category ? ` (${e.category})` : ""}${e.other ? " [Other]" : ""}`;
 function cellText(v, col) {
   if (v == null || v === "") return "";
+  if (col.type === "activity" && Array.isArray(v)) return v.map(activityText).join("; ");
   if (Array.isArray(v)) return v.map((x) => (x && typeof x === "object" ? x.name : x)).join(", ");
   if (col.type === "rating") return `${v} / ${col.max || 5}`;
   return v;
+}
+/** One file: a clickable link (works for 7 days). Several: names, links on separate lines. */
+function fileCell(cell, v, col) {
+  if (col.type === "activity" || !Array.isArray(v) || !v.length || typeof v[0] !== "object") return;
+  if (v.length === 1 && v[0].url) cell.value = { text: v[0].name || "file", hyperlink: v[0].url };
+  else cell.value = v.map((x) => `${x.name}: ${x.url}`).join("\n");
+  cell.font = { color: { argb: "FF1D4ED8" }, underline: v.length === 1 };
 }
 function fmtTime(d, tz) {
   if (!d) return "";
@@ -351,16 +366,36 @@ router.get("/:code/excel", async (req, res, next) => {
         edited: r.editedAt ? fmtTime(r.editedAt, tz) : "",
         ...Object.fromEntries(cols.map((c) => [c.key, cellText(r.answers[c.key], c)])),
       });
-      // One file: a clickable link (works for 7 days). Several: names, links on separate lines.
-      for (const c of cols) {
-        const v = r.answers[c.key];
-        if (!Array.isArray(v) || !v.length || typeof v[0] !== "object") continue;
-        const cell = row.getCell(c.key);
-        if (v.length === 1 && v[0].url) cell.value = { text: v[0].name || "file", hyperlink: v[0].url };
-        else cell.value = v.map((x) => `${x.name}: ${x.url}`).join("\n");
-        cell.font = { color: { argb: "FF1D4ED8" }, underline: v.length === 1 };
-      }
+      for (const c of cols) fileCell(row.getCell(c.key), r.answers[c.key], c);
     });
+    // Biweekly forms: one row per activity, with the answers to the questions asked for each activity.
+    const act = form.fields.find((x) => x.type === "activity");
+    if (act) {
+      const acols = activityColumnsOf(form);
+      const as = wb.addWorksheet("Activities");
+      as.columns = [
+        { header: "Response #", key: "n", width: 11 },
+        { header: `Submitted (${tz})`, key: "at", width: 22 },
+        { header: "Jamiat", key: "jamiat", width: 22 },
+        { header: "Jamaat", key: "jamaat", width: 26 },
+        { header: "Activity", key: "activity", width: 36 },
+        { header: "Category", key: "category", width: 16 },
+        { header: "From the list", key: "listed", width: 13 },
+        ...acols.map((c) => ({ header: c.hidden ? `${c.label} (removed question)` : c.label, key: c.key, width: Math.min(50, Math.max(14, c.label.length + 2)) })),
+      ];
+      as.getRow(1).font = { bold: true };
+      as.views = [{ state: "frozen", ySplit: 1 }];
+      rows.forEach((r, i) => {
+        for (const e of Array.isArray(r.answers[act.key]) ? r.answers[act.key] : []) {
+          const row = as.addRow({
+            n: i + 1, at: fmtTime(r.submittedAt, tz), jamiat: r.jamiat, jamaat: r.jamaat,
+            activity: e.name, category: e.category, listed: e.other ? "No (Other)" : "Yes",
+            ...Object.fromEntries(acols.map((c) => [c.key, cellText((e.answers || {})[c.key], c)])),
+          });
+          for (const c of acols) fileCell(row.getCell(c.key), (e.answers || {})[c.key], c);
+        }
+      });
+    }
     audit(req, "form_responses_exported", { target: { type: "form", id: String(form._id), label: form.title }, details: { rows: rows.length, jamiat: req.query.jamiat || "", jamaat: req.query.jamaat || "", test: req.query.test === "1", from: req.query.from || "", to: req.query.to || "", filter: String(req.query.when || "").slice(0, 200) } });
     const name = `${form.title.replace(/[^\w\- ]+/g, "").trim().slice(0, 60) || "form"} - responses.xlsx`;
     res.set("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
