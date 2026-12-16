@@ -94,6 +94,13 @@ const formSchema = new mongoose.Schema(
     reportTitleLang: { type: String, enum: ["lud", "en"], default: "lud" }, // lud = Lisan ud Dawat (Al-Kanz), en = English
     reportDateLang: { type: String, enum: ["lud", "en"], default: "lud" },
     reportDate: { type: String, default: "" },
+    // The title / date moved (dx, dy in mm) or resized (scale) on Arrange photos: the same on every page.
+    reportAdjust: {
+      type: new mongoose.Schema({
+        title: { type: new mongoose.Schema({ dx: Number, dy: Number, scale: Number }, { _id: false }) },
+        date: { type: new mongoose.Schema({ dx: Number, dy: Number, scale: Number }, { _id: false }) },
+      }, { _id: false }),
+    },
     // Defaults for image questions (each image question can set its own).
     imageExt: { type: [String], default: undefined },
     imageMaxMb: { type: Number, default: null },

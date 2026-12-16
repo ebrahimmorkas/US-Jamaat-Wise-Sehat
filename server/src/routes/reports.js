@@ -4,10 +4,15 @@
 //     POST /formats?name=           upload a PDF (body = the file)      PUT /formats/:id  name, photo size
 //     PUT  /formats/:id/file        replace the PDF                     DELETE /formats/:id
 //     GET  /formats/:id/file        the PDF                             GET /formats/:id/sample  a sample report
+//     GET  /formats/:id/design      the page without the placeholder words (Arrange photos draws it behind the photos)
 //   Photos (Media, Super Admin): choose which photos of each Jamaat go in the report.
 //     GET  /forms                   forms with photo questions (every role here)
 //     GET  /forms/:code/photos      each Jamaat's photos + the chosen ones
-//     PUT  /forms/:code/count       photos per Jamaat          PUT /forms/:code/picks  { jamaat, photos | null }
+//     PUT  /forms/:code/count       photos per Jamaat          PUT /forms/:code/picks  { jamaat, photos | null, crops? }
+//       (crops: one per photo, { x, y, zoom } or null; texts: { jamaat, jamiat, description } each { dx, dy, scale }
+//        or null: set on Generate, Arrange photos; kept when left out)
+//     GET  /forms/:code/arrange?format=  Arrange photos: each place of the format + where each Jamaat's texts go
+//     PUT  /forms/:code/heading-layout { title, date }  the title / date moved or resized (every page)
 //     PUT  /forms/:code/heading     { title, date, titleLang, dateLang }   PUT /forms/:code/description  { jamaat, text, lang }
 //     (lang: "lud" = Lisan ud Dawat in the Al-Kanz font, "en" = English)
 //     POST /forms/:code/photos?jamaat=  add a photo (body = the file)   DELETE /forms/:code/photos/:id  remove one
@@ -67,6 +72,7 @@ const formatOut = (f, full) => ({
   id: F.seal(f._id), name: f.name, summary: f.summary || "",
   has: { title: !!(f.layout.title || []).length, date: !!(f.layout.date || []).length, description: f.layout.slots.some((s) => (s.description || []).length) },
   slots: f.layout.slots.length, photos: Math.max(...f.layout.slots.map((s) => s.images.length)),
+  boxless: f.layout.slots.reduce((n, s) => n + s.images.filter((im) => !im.hasShape).length, 0),
   ...(full ? {
     fileName: f.fileName || "", size: f.size || 0, photoW: f.photoW, photoH: f.photoH, suggested: f.layout.photoSize,
     page: { w: Math.round(f.layout.page.w / R.MM), h: Math.round(f.layout.page.h / R.MM) },
@@ -176,6 +182,15 @@ router.get("/formats/:id/file", admin, async (req, res, next) => {
 });
 
 // A sample: every place filled with grey "Photo" boxes and "Jamaat 1", "Jamiat 1"... (+ a page with fewer photos).
+router.get("/formats/:id/design", chooser, async (req, res, next) => {
+  try {
+    const f = await findFormat(req.params.id, true);
+    const out = await R.designPage(Buffer.from(f.file.buffer || f.file), f.layout);
+    res.set("Content-Type", "application/pdf");
+    res.send(Buffer.from(out));
+  } catch (err) { sendFail(err, res, next); }
+});
+
 router.get("/formats/:id/sample", admin, async (req, res, next) => {
   try {
     const f = await findFormat(req.params.id, true);
@@ -261,13 +276,17 @@ async function photosOf(req, form) {
     const pick = pickOf.get(String(j._id));
     const have = new Set(photos.map((p) => String(p._id)));
     const chosen = pick ? pick.uploads.map(String).filter((id) => have.has(id)).slice(0, count) : photos.slice(0, count).map((p) => String(p._id));
+    const cropOf = new Map(((pick && pick.crops) || []).map((c) => [String(c.upload), { x: c.x, y: c.y, zoom: c.zoom }]));
+    const crops = chosen.map((id) => cropOf.get(id) || null);
+    const t = (pick && pick.texts) || {};
+    const adjust = { jamaat: R.cleanAdjust(t.jamaat), jamiat: R.cleanAdjust(t.jamiat), description: R.cleanAdjust(t.description) };
     const note = noteOf.get(String(j._id));
-    return { jamaat: j, filled: filled.has(String(j._id)), photos, chosen, picked: !!pick, description: (note && note.text) || "", descriptionLang: (note && note.lang) || "lud", pickedBy: pick && pick.by ? pick.by.name || ROLE_NAME[pick.by.role] || "Media" : "" }; // a name, never a Gmail
+    return { jamaat: j, filled: filled.has(String(j._id)), photos, chosen, crops, adjust, picked: !!pick, description: (note && note.text) || "", descriptionLang: (note && note.lang) || "lud", pickedBy: pick && pick.by ? pick.by.name || ROLE_NAME[pick.by.role] || "Media" : "" }; // a name, never a Gmail
   });
 }
 
 const ROLE_NAME = { media: "Media", superadmin: "Super Admin" };
-const photoOut = (p) => ({ id: F.seal(p._id), name: p.name || "photo", field: p.field, at: p.at, added: !!p.added, thumb: thumb(p), url: storage.signedUrl(p) });
+const photoOut = (p) => ({ id: F.seal(p._id), name: p.name || "photo", field: p.field, at: p.at, added: !!p.added, thumb: thumb(p), view: storage.variantUrl(p, { w: 1000, h: 1000 }), url: storage.signedUrl(p) });
 const thumb = (u) => storage.variantUrl(u, { w: 360, h: 360 });
 
 router.get("/forms", async (req, res, next) => {
@@ -295,6 +314,7 @@ router.get("/forms/:code/photos", chooser, async (req, res, next) => {
         id: F.seal(x.jamaat._id), jamiat: x.jamaat.jamiat, name: x.jamaat.name, picked: x.picked, pickedBy: x.pickedBy,
         description: x.description, descriptionLang: x.descriptionLang,
         chosen: x.chosen.map((id) => x.photos.findIndex((p) => String(p._id) === id)),
+        crops: x.crops, adjust: x.adjust,
         photos: x.photos.map(photoOut),
       })),
     });
@@ -333,14 +353,32 @@ router.put("/forms/:code/picks", chooser, async (req, res, next) => {
       if (ids.length > count) throw new InputError(`Choose at most ${count} photo${count === 1 ? "" : "s"} (photos per Jamaat).`);
       const have = new Set(entry.photos.map((p) => String(p._id)));
       if (ids.some((x) => !have.has(x))) throw new InputError("A photo was not found. Reload the page.", 404);
-      await ReportPick.updateOne({ form: form._id, jamaat: jamaatId },
-        { $set: { uploads: ids, by: { email: req.user.email, name: req.user.name || "", role: req.user.role } } }, { upsert: true });
-      label = `${ids.length} chosen`;
+      const set = { uploads: ids, by: { email: req.user.email, name: req.user.name || "", role: req.user.role } };
+      if (b.crops !== undefined) { // Arrange photos: how each photo sits in its box (left out = kept as they were)
+        if (!Array.isArray(b.crops) || b.crops.length !== b.photos.length) throw new InputError("Arrange the photos again (reload the page).");
+        set.crops = ids.map((id, k) => cropIn(b.crops[k], id)).filter(Boolean);
+        label = `${ids.length} arranged`;
+      } else label = `${ids.length} chosen`;
+      if (b.texts !== undefined) { // Arrange photos: the name / Jamiat / description moved or resized
+        const t = b.texts && typeof b.texts === "object" ? b.texts : {};
+        set.texts = { jamaat: R.cleanAdjust(t.jamaat), jamiat: R.cleanAdjust(t.jamiat), description: R.cleanAdjust(t.description) };
+        label = `${ids.length} arranged`;
+      }
+      await ReportPick.updateOne({ form: form._id, jamaat: jamaatId }, { $set: set }, { upsert: true });
     }
     audit(req, "report_photos_chosen", { target: { type: "form", id: String(form._id), label: form.title }, details: { jamaat: entry.jamaat.name, jamiat: entry.jamaat.jamiat, photos: label } });
     res.json({ ok: true });
   } catch (err) { sendFail(err, res, next); }
 });
+
+// A photo's place in its box (Arrange photos): null / centred and not zoomed = nothing to keep.
+function cropIn(c, upload) {
+  if (c == null) return null;
+  const n = (v, lo, hi, d) => { if (v == null || v === "") return d; const x = Number(v); return Number.isFinite(x) ? Math.min(hi, Math.max(lo, Math.round(x * 1000) / 1000)) : d; };
+  const x = n(c.x, 0, 1, 0.5), y = n(c.y, 0, 1, 0.5), zoom = n(c.zoom, 1, 5, 1);
+  if (x === 0.5 && y === 0.5 && zoom === 1) return null;
+  return { upload, x, y, zoom };
+}
 
 // Text Media types for the report must be drawable: Lisan ud Dawat in the Al-Kanz font, English in the English font.
 const langOf = (v) => (v === "en" ? "en" : "lud");
@@ -354,6 +392,45 @@ function checkLetters(text, what, lang = "lud") {
   if (bad.length) throw new InputError(`${what}: the report's Arabic font (Al-Kanz) can't show ${bad.slice(0, 8).join(" ")}. Type ${bad.length === 1 ? "it" : "them"} as you would in Al-Kanz.`);
 }
 const MAX_DESC = 1000;
+
+// Arrange photos: the places of the format and where each Jamaat's texts go (before being moved / resized), in the
+// report's order (Jamaats with a photo; place = position on its page), so the page can be shown as it will print.
+router.get("/forms/:code/arrange", chooser, async (req, res, next) => {
+  try {
+    const form = await findForm(req, req.params.code);
+    const format = await findFormat(req.query.format, true);
+    const list = (await photosOf(req, form)).filter((x) => x.filled && x.chosen.length);
+    const v = await R.arrangeView({
+      layout: format.layout, photoSize: { w: format.photoW, h: format.photoH },
+      groups: list.map((x) => ({ jamiat: x.jamaat.jamiat, jamiatAr: x.jamaat.jamiatAr, jamaat: x.jamaat.name, jamaatAr: x.jamaat.nameAr, description: x.description, descriptionLang: x.descriptionLang })),
+      heading: headingOf(form),
+    });
+    const ra = form.reportAdjust || {};
+    res.json({
+      places: v.places,
+      heading: { ...v.heading, adjust: { title: R.cleanAdjust(ra.title), date: R.cleanAdjust(ra.date) } },
+      // (each Jamaat with its photos here: sealed ids differ between requests, so they can't be matched to another list)
+      jamaats: list.map((x, i) => ({
+        id: F.seal(x.jamaat._id), jamiat: x.jamaat.jamiat, name: x.jamaat.name,
+        chosen: x.chosen.map((id) => x.photos.findIndex((p) => String(p._id) === id)), crops: x.crops, adjust: x.adjust,
+        photos: x.photos.map(photoOut), texts: v.groups[i],
+      })),
+    });
+  } catch (err) { sendFail(err, res, next); }
+});
+
+router.put("/forms/:code/heading-layout", chooser, async (req, res, next) => {
+  try {
+    const form = await findForm(req, req.params.code);
+    const b = req.body || {};
+    const adjust = { title: R.cleanAdjust(b.title), date: R.cleanAdjust(b.date) };
+    await Form.updateOne({ _id: form._id }, { $set: { reportAdjust: adjust } });
+    audit(req, "report_heading_saved", { target: { type: "form", id: String(form._id), label: form.title }, details: { arranged: "title / date moved or resized" } });
+    res.json({ adjust });
+  } catch (err) { sendFail(err, res, next); }
+});
+
+const headingOf = (form) => ({ title: form.reportTitle || "", date: form.reportDate || "", titleLang: form.reportTitleLang, dateLang: form.reportDateLang, adjust: form.reportAdjust || {} });
 
 // The report's heading: printed on every page where the format has "Title" and "Date".
 router.put("/forms/:code/heading", chooser, async (req, res, next) => {
@@ -495,7 +572,7 @@ async function runJob(job, { req, form, format, fileName }) {
   const slots = format.layout.slots;
   const maxPer = Math.max(...slots.map((s) => s.images.length));
   const upOf = new Map(filled.flatMap((x) => x.photos.map((p) => [String(p._id), p])));
-  const groups = filled.map((x) => ({ jamiat: x.jamaat.jamiat, jamiatAr: x.jamaat.jamiatAr, jamaat: x.jamaat.name, jamaatAr: x.jamaat.nameAr, description: x.description, descriptionLang: x.descriptionLang, photos: x.chosen.slice(0, maxPer).map((id) => upOf.get(id)) }))
+  const groups = filled.map((x) => ({ jamiat: x.jamaat.jamiat, jamiatAr: x.jamaat.jamiatAr, jamaat: x.jamaat.name, jamaatAr: x.jamaat.nameAr, description: x.description, descriptionLang: x.descriptionLang, photos: x.chosen.slice(0, maxPer).map((id) => upOf.get(id)), crops: x.crops.slice(0, maxPer), adjust: x.adjust }))
     .filter((g) => g.photos.length);
   const noPhoto = filled.filter((x) => !x.chosen.length);
   const notFilled = list.filter((x) => !x.filled);
@@ -508,9 +585,11 @@ async function runJob(job, { req, form, format, fileName }) {
   job.notFilled = media ? null : notFilled.length;
   job.noPhoto = noPhoto.length;
 
-  // photos are fetched a few at a time, ahead of where the report is
-  const W = Math.max(format.photoW || 50, format.photoH || 50);
-  const px = Math.min(1800, Math.max(300, Math.ceil((W / 25.4) * 200)));
+  // photos are fetched a few at a time, ahead of where the report is (about 200 dpi for the largest box; a photo
+  // only covers its box, so its shorter side is what matters: the copy is made a little larger)
+  const W = Math.max(...R.photoBoxes(format.layout, { w: format.photoW, h: format.photoH }).flat().map((b) => Math.max(b.x1 - b.x0, b.y1 - b.y0) / R.MM), 20);
+  const zoomed = groups.some((g) => (g.crops || []).some((c) => c && c.zoom > 1));
+  const px = Math.min(zoomed ? 2400 : 2000, Math.max(300, Math.ceil((W / 25.4) * 200 * 1.5)));
   const order = groups.flatMap((g) => g.photos);
   const started = new Map();
   let next = 0;
@@ -532,7 +611,7 @@ async function runJob(job, { req, form, format, fileName }) {
   job.files = {};
   if (groups.length) {
     job.step = "Adding photos";
-    const out = await R.buildReport({ bytes: Buffer.from(format.file.buffer || format.file), layout: format.layout, photoSize: { w: format.photoW, h: format.photoH }, groups, loadPhoto, title: form.title, heading: { title: form.reportTitle || "", date: form.reportDate || "", titleLang: form.reportTitleLang, dateLang: form.reportDateLang } });
+    const out = await R.buildReport({ bytes: Buffer.from(format.file.buffer || format.file), layout: format.layout, photoSize: { w: format.photoW, h: format.photoH }, groups, loadPhoto, title: form.title, heading: headingOf(form) });
     const p = path.join(DIR, `${job.id}-photos.pdf`);
     await fs.promises.writeFile(p, out.bytes);
     job.files.photos = { path: p, name: fileName ? `${base}.pdf` : `${base} - report.pdf`, pages: out.pages, size: out.bytes.length };

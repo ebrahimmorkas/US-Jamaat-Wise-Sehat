@@ -6,13 +6,17 @@ import { ImageIcon, ReportIcon, FormIcon } from "./components/Icons";
 import {
   AuthError, isServerStarting, reportFormats, reportFormatAdd, reportFormatSave, reportFormatReplace, reportFormatDelete,
   reportFormatFile, reportFormatSample, reportForms, reportPhotos, reportSetCount, reportPick, reportPhotoFile, reportHeading, reportDescription, reportPhotoAdd, reportPhotoDelete,
-  reportGenerate, reportJob, reportJobFile, reportHistory,
+  reportGenerate, reportJob, reportJobFile, reportHistory, reportArrange, reportHeadingLayout, reportFormatDesign,
 } from "./lib/api";
+import { pdfPageImage } from "./lib/pdfImage";
 import { lower, plural } from "./lib/helpers";
 
 // Reports (PDF) made from the photos Jamaat Coordinators uploaded in a form.
 //   Generate:       pick the form and the format -> photo report + list of Jamaats not filled (a JC gets only
 //                   their Jamaats; Media gets no "not filled" list). Reports made earlier are listed to make again.
+//                   Super Admin / Media first get "Arrange photos": each Jamaat's place as it will print (each
+//                   photo fills its box, like Canva): swap photos, drag / zoom a photo, drag / resize its texts
+//                   (name, Jamiat, description; title and date once for all pages). Saved for the form.
 //   Choose photos:  Media / Super Admin: how many photos per Jamaat, and which ones (else the first ones); the
 //                   report's title and date and each Jamaat's description (Lisan ud Dawat in the Al-Kanz font, or
 //                   English); photos can be added and deleted. Everything saves by itself (no Save buttons).
@@ -109,6 +113,8 @@ function Generate({ forms, formats, role, fail }) {
   const defaultName = fm ? `${fm.title} – Report – ${new Date().toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}` : "";
   const fileName = typed ? name : defaultName;
   const media = role === "media";
+  const arranger = role === "superadmin" || media; // gets Arrange photos before the report is made
+  const [arranging, setArranging] = useState(false);
 
   // reports generated earlier (listed below, to download again while kept or make again)
   const [history, setHistory] = useState(null);
@@ -127,7 +133,8 @@ function Generate({ forms, formats, role, fail }) {
     setBusy(true);
     try { setJob((await reportGenerate(f, fm, n)).job); } catch (e) { fail(e); } finally { setBusy(false); }
   };
-  const start = () => run(form, format, fileName.trim() || defaultName);
+  const start = () => { setArranging(false); run(form, format, fileName.trim() || defaultName); };
+  const onGenerate = () => { if (arranger) { setJob(null); setArranging(true); } else start(); };
   const save = async (which, id = job.id) => { try { await reportJobFile(id, which); } catch (e) { fail(e); } };
   // the same report again: same form, format and file name
   const [extraFmt, setExtraFmt] = useState(null); // a format chosen from the list below that the menu can't name
@@ -148,19 +155,19 @@ function Generate({ forms, formats, role, fail }) {
     <section className="panel rp-gen">
       <div className="rp-gen-row">
         <label className="field rp-field"><span className="field-label">Form</span>
-          <select className="input" value={form} onChange={(e) => { setForm(e.target.value); setJob(null); setTyped(false); setName(""); }} disabled={running}>
+          <select className="input" value={form} onChange={(e) => { setForm(e.target.value); setJob(null); setArranging(false); setTyped(false); setName(""); }} disabled={running}>
             <option value="">Choose a form…</option>
             {forms.map((f) => <option key={f.code} value={f.code}>{formLabel(f)}</option>)}
           </select>
         </label>
         <label className="field rp-field"><span className="field-label">Format</span>
-          <select className="input" value={format} onChange={(e) => { setFormat(e.target.value); setJob(null); }} disabled={running || !formats.length}>
+          <select className="input" value={format} onChange={(e) => { setFormat(e.target.value); setJob(null); setArranging(false); }} disabled={running || !formats.length}>
             <option value="">{formats.length ? "Choose a format…" : "No format yet"}</option>
             {formats.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
             {extraFmt && extraFmt.id === format && <option value={extraFmt.id}>{extraFmt.name}</option>}
           </select>
         </label>
-        <button type="button" className="btn btn-primary rp-go" disabled={!form || !format || running || busy} onClick={start}>
+        <button type="button" className="btn btn-primary rp-go" disabled={!form || !format || running || busy || arranging} onClick={onGenerate}>
           {busy || running ? "Generating…" : "Generate"}
         </button>
       </div>
@@ -179,6 +186,8 @@ function Generate({ forms, formats, role, fail }) {
         <p className="field-hint rp-warn">This format has no {missingWords(fmt).join(", ")}, so the {missingWords(fmt).map((w) => w.toLowerCase()).join(" / ")} typed on Choose photos {missingWords(fmt).length === 1 ? "is" : "are"} not printed. To print {missingWords(fmt).length === 1 ? "it" : "them"}, type the word{missingWords(fmt).length === 1 ? "" : "s"} {missingWords(fmt).join(", ")} in the format PDF and upload it again (Formats, Replace PDF).</p>
       )}
       {role === "jc" && <p className="field-hint">Only your Jamaats are in the report.</p>}
+
+      {arranging && fmt && <ArrangePhotos key={`${form}-${format}`} code={form} fmt={fmt} fail={fail} onMake={start} onBack={() => setArranging(false)} />}
 
       {job && (
         <div className={`rp-job rp-job-${job.status}`} aria-live="polite">
@@ -234,6 +243,334 @@ function Generate({ forms, formats, role, fail }) {
     </section>
   );
 }
+// ---------- Arrange photos (Generate, Super Admin / Media) ----------
+// Each Jamaat in report order (as on the pages), drawn as its place in the format: photos (each filling its box)
+// and its texts (name, Jamiat name, description) where the report puts them. Everything can be arranged: drag a
+// photo to choose the part that shows, zoom it, swap photos (◀ ▶); drag a text to move it, resize it. The title and
+// date are arranged once (the same on every page). Saved by itself for the form, so "Generate again" and later
+// reports keep it.
+const ARRANGE_PAGE = 20;
+const flushers = new Set(); // each card's "save now" (before the report is made)
+const ZOOM_MAX = 4;
+const TEXT_LABEL = { jamaat: "Name", jamiat: "Jamiat", description: "Description", title: "Title", date: "Date" };
+
+function ArrangePhotos({ code, fmt, fail, onMake, onBack }) {
+  const [view, setView] = useState(null);
+  const [jamiat, setJamiat] = useState("");
+  const [q, setQ] = useState("");
+  const [limit, setLimit] = useState(ARRANGE_PAGE);
+  const [making, setMaking] = useState(false);
+  const failRef = useRef(fail);
+  failRef.current = fail;
+  useEffect(() => {
+    reportArrange(code, fmt.id).then(setView).catch((e) => failRef.current(e));
+  }, [code, fmt.id]);
+  // the format's page (without the placeholder words), drawn behind the photos and texts: as it will print
+  const [design, setDesign] = useState(null); // data URL | "" (couldn't be drawn: shown without it)
+  useEffect(() => {
+    let live = true;
+    reportFormatDesign(fmt.id).then((b) => pdfPageImage(b, DESIGN_PX)).then((u) => { if (live) setDesign(u); })
+      .catch(() => { if (live) setDesign(""); });
+    return () => { live = false; };
+  }, [fmt.id]);
+  const bg = design && view ? { url: design, w: view.heading.w } : null;
+
+  // the report's order: Jamiat, then Jamaat A–Z, only Jamaats with a photo; place = position on its page
+  const list = useMemo(() => {
+    if (!view || !view.places.length) return [];
+    const S = view.places.length;
+    return view.jamaats.map((j, n) => ({ j, texts: j.texts, n, page: Math.floor(n / S) + 1, place: view.places[n % S] }))
+      .filter((x) => x.j.chosen.some((i) => i >= 0));
+  }, [view]);
+  const jamiats = useMemo(() => [...new Set(list.map((x) => x.j.jamiat))], [list]);
+  const shown = list.filter((x) => (!jamiat || x.j.jamiat === jamiat) && (!q || lower(x.j.name).includes(lower(q))));
+  const hasHeading = view && (view.heading.title.length > 0 || view.heading.date.length > 0);
+
+  const make = async () => {
+    setMaking(true);
+    try { await Promise.all([...flushers].map((f) => f())); } catch { /* shown on its card */ }
+    setMaking(false);
+    if (unsaved.size) return failRef.current(new Error("Some changes could not be saved (see the parts marked “Not saved”). Try again."));
+    onMake();
+  };
+
+  return (
+    <div className="rp-arr">
+      <div className="rp-arr-head">
+        <div>
+          <h2>Arrange photos</h2>
+          <p className="field-hint">Each Jamaat is shown as it will be in the report. <b>Photos:</b> drag to choose the part that shows, <b>Zoom</b>, and <b>◀ ▶</b> to swap. <b>Texts</b> (name, Jamiat, description, title, date): drag to move, and use their <b>Size</b> slider. <b>Reset</b> puts it back. Changes are saved by themselves and kept for this form.</p>
+        </div>
+        <div className="rp-arr-act">
+          <button type="button" className="btn btn-ghost" onClick={onBack} disabled={making}>Back</button>
+          <button type="button" className="btn btn-primary" onClick={make} disabled={making || !view}>{making ? "Saving…" : "Make the report"}</button>
+        </div>
+      </div>
+      {!view ? <div className="em-loading">Loading photos…</div> : <>
+        {design === null && <p className="field-hint">Loading the format's design…</p>}
+        {hasHeading && <ArrangeHeading code={code} heading={view.heading} bg={bg} fail={fail} />}
+        {!list.length ? <div className="em-loading">No Jamaat has a photo for the report yet.</div> : <>
+          <div className="rp-filters">
+            <select className="input" value={jamiat} onChange={(e) => { setJamiat(e.target.value); setLimit(ARRANGE_PAGE); }} aria-label="Jamiat">
+              <option value="">All Jamiats</option>
+              {jamiats.map((x) => <option key={x} value={x}>{x}</option>)}
+            </select>
+            <input className="input" value={q} onChange={(e) => { setQ(e.target.value); setLimit(ARRANGE_PAGE); }} placeholder="Search Jamaat" aria-label="Search Jamaat" />
+          </div>
+          {shown.slice(0, limit).map((x) => <ArrangeJamaat key={x.j.id} {...x} bg={bg} code={code} fail={fail} />)}
+          {!shown.length && <div className="em-loading">No Jamaat matches.</div>}
+          {shown.length > limit && <button type="button" className="btn btn-ghost rp-more" onClick={() => setLimit(limit + ARRANGE_PAGE)}>Show more ({shown.length - limit} more)</button>}
+        </>}
+        <div className="rp-arr-foot">
+          <button type="button" className="btn btn-ghost" onClick={onBack} disabled={making}>Back</button>
+          <button type="button" className="btn btn-primary" onClick={make} disabled={making}>{making ? "Saving…" : "Make the report"}</button>
+        </div>
+      </>}
+    </div>
+  );
+}
+
+const cropKey = (c) => (c && (c.x !== 0.5 || c.y !== 0.5 || c.zoom !== 1) ? { x: round3(c.x), y: round3(c.y), zoom: round3(c.zoom) } : null);
+const round3 = (v) => Math.round(v * 1000) / 1000;
+const crop0 = (c) => ({ x: c && c.x != null ? c.x : 0.5, y: c && c.y != null ? c.y : 0.5, zoom: c && c.zoom ? c.zoom : 1 });
+const ADJ0 = { dx: 0, dy: 0, scale: 1 };
+const DESIGN_PX = 6; // pixels per mm the design is drawn at (the stages are at most 6 px / mm)
+// the stage's background: the part of the design page under it (x, y = the stage's top-left on the page, mm)
+const designStyle = (bg, scale, x, y) => (!bg ? {} : {
+  backgroundImage: `url(${bg.url})`, backgroundRepeat: "no-repeat",
+  backgroundSize: `${bg.w * scale}px auto`, backgroundPosition: `${-x * scale}px ${-y * scale}px`,
+});
+const adj0 = (a) => (a ? { dx: a.dx || 0, dy: a.dy || 0, scale: a.scale || 1 } : ADJ0);
+const adjKey = (a) => (a && (a.dx || a.dy || a.scale !== 1) ? { dx: Math.round(a.dx * 100) / 100, dy: Math.round(a.dy * 100) / 100, scale: Math.round(a.scale * 100) / 100 } : null);
+const moved = (a) => !!adjKey(a);
+
+// The title and date: arranged once, the same on every page (only the top of the page is shown).
+function ArrangeHeading({ code, heading, bg, fail }) {
+  const start = useMemo(() => ({ title: adj0(heading.adjust.title), date: adj0(heading.adjust.date) }), [heading]);
+  const [adj, setAdj] = useState(start);
+  const key = (v) => ({ title: adjKey(v.title), date: adjKey(v.date) });
+  const a = useAutoSave(key(adj), key(start), (v) => reportHeadingLayout(code, v), fail, 700);
+  const { flush } = a;
+  useEffect(() => { flushers.add(flush); return () => flushers.delete(flush); }, [flush]);
+  const kinds = ["title", "date"].filter((k) => heading[k].length);
+  // the band of the page with the title and date
+  const ys = [...heading.frames.flatMap((f) => [f.y, f.y + f.h]), ...kinds.flatMap((k) => heading[k].flatMap((v) => v.lines.flatMap((l) => [l.base - v.size, l.base + v.size * 0.4])))];
+  const near = Math.min(...ys) - 8;
+  const top = near < 40 ? 0 : near, bottom = Math.min(heading.h, Math.max(...ys) + 8); // near the top: from the page's top
+  const scale = Math.min(640 / heading.w, 3);
+  return (
+    <section className="rp-arr-jm">
+      <div className="rp-jm-head">
+        <div><b>Title and date</b><span className="rp-jt">the same on every page</span></div>
+        <SaveState a={a} idle=" " />
+      </div>
+      <div className="rp-arr-scroll">
+        <div className={`rp-arr-stage${bg ? " has-design" : ""}`} style={{ width: heading.w * scale, height: (bottom - top) * scale, ...designStyle(bg, scale, 0, top) }}>
+          <TextLayer w={heading.w} h={bottom - top} oy={top} scale={scale} frames={bg ? [] : heading.frames} plain={!!bg}
+            items={kinds.flatMap((k) => heading[k].map((v, i) => ({ k, i, v })))} adj={adj} onAdj={(k, v) => setAdj((x) => ({ ...x, [k]: v }))} />
+        </div>
+      </div>
+      <TextTools kinds={kinds} adj={adj} onAdj={(k, v) => setAdj((x) => ({ ...x, [k]: v }))} />
+    </section>
+  );
+}
+
+function ArrangeJamaat({ j, texts, page, place, bg, code, fail }) {
+  const start = useMemo(() => j.chosen.map((i, k) => ({ i, crop: crop0(j.crops && j.crops[k]) })).filter((x) => x.i >= 0), [j]);
+  const startAdj = useMemo(() => ({ jamaat: adj0(j.adjust && j.adjust.jamaat), jamiat: adj0(j.adjust && j.adjust.jamiat), description: adj0(j.adjust && j.adjust.description) }), [j]);
+  const [items, setItems] = useState(start); // [{ i: photo index, crop }] in box order
+  const [adj, setAdj] = useState(startAdj);
+  const keyOfAll = (list, ad) => ({
+    photos: list.map((x) => ({ id: j.photos[x.i].id, crop: cropKey(x.crop) })),
+    texts: { jamaat: adjKey(ad.jamaat), jamiat: adjKey(ad.jamiat), description: adjKey(ad.description) },
+  });
+  const a = useAutoSave(keyOfAll(items, adj), keyOfAll(start, startAdj),
+    (v) => reportPick(code, j.id, v.photos.map((x) => x.id), v.photos.map((x) => x.crop), v.texts), fail, 700);
+  const { flush } = a;
+  useEffect(() => { flushers.add(flush); return () => flushers.delete(flush); }, [flush]);
+
+  const boxesAll = place.photos;
+  const k = Math.min(items.length, boxesAll.length); // photos that get a box; the rest are left out
+  // fewer photos than boxes: the photos keep their boxes' spacing, centred on all the boxes (as in the report)
+  const boxes = useMemo(() => {
+    if (!k || k >= boxesAll.length) return boxesAll.slice(0, k);
+    const c = (b) => [b.x + b.w / 2, b.y + b.h / 2];
+    const avg = (bs, n) => bs.reduce((acc, b) => acc + c(b)[n], 0) / bs.length;
+    const dx = avg(boxesAll, 0) - avg(boxesAll.slice(0, k), 0), dy = avg(boxesAll, 1) - avg(boxesAll.slice(0, k), 1);
+    return boxesAll.slice(0, k).map((b) => ({ ...b, x: b.x + dx, y: b.y + dy }));
+  }, [boxesAll, k]);
+  const scale = Math.min(560 / place.w, 320 / place.h, 6); // px per mm
+
+  const setCrop = (n, crop) => setItems((list) => list.map((x, m) => (m === n ? { ...x, crop } : x)));
+  const swap = (n, m) => setItems((list) => { const out = [...list]; [out[n], out[m]] = [out[m], out[n]]; return out; }); // a photo keeps its crop
+  const kinds = ["jamaat", "jamiat", "description"].filter((x) => (texts[x] || []).length);
+  const setText = (kind, v) => setAdj((x) => ({ ...x, [kind]: v }));
+
+  return (
+    <section className="rp-arr-jm">
+      <div className="rp-jm-head">
+        <div><b>{j.name}</b><span className="rp-jt">{j.jamiat}</span><span className="rp-jt">· page {page}</span></div>
+        <SaveState a={a} idle=" " />
+      </div>
+      <div className="rp-arr-scroll">
+        <div className={`rp-arr-stage${bg ? " has-design" : ""}`} style={{ width: place.w * scale, height: place.h * scale, ...designStyle(bg, scale, place.x, place.y) }}>
+          {boxes.map((b, n) => (
+            <Frame key={`${n}-${items[n].i}`} b={b} scale={scale} photo={j.photos[items[n].i]} crop={items[n].crop} onCrop={(c) => setCrop(n, c)} n={n} />
+          ))}
+          <TextLayer w={place.w} h={place.h} oy={0} scale={scale} frames={bg ? [] : place.frames} plain={!!bg}
+            items={kinds.flatMap((kd) => texts[kd].map((v, i) => ({ k: kd, i, v })))} adj={adj} onAdj={setText} />
+        </div>
+      </div>
+      <div className="rp-arr-tools">
+        {boxes.map((b, n) => {
+          const c = items[n].crop;
+          const changed = c.x !== 0.5 || c.y !== 0.5 || c.zoom !== 1;
+          return (
+            <div key={n} className="rp-arr-tool">
+              <span className="rp-arr-num">{n + 1}</span>
+              {k > 1 && <button type="button" className="btn btn-ghost btn-sm" disabled={n === 0} onClick={() => swap(n, n - 1)} title="Swap with the photo before" aria-label={`Swap photo ${n + 1} with the photo before`}>◀</button>}
+              <label className="rp-arr-zoom"><span>Zoom</span>
+                <input type="range" min={1} max={ZOOM_MAX} step={0.05} value={c.zoom} onChange={(e) => setCrop(n, { ...c, zoom: Number(e.target.value) })} aria-label={`Zoom photo ${n + 1}`} />
+              </label>
+              {k > 1 && <button type="button" className="btn btn-ghost btn-sm" disabled={n >= k - 1} onClick={() => swap(n, n + 1)} title="Swap with the photo after" aria-label={`Swap photo ${n + 1} with the photo after`}>▶</button>}
+              <button type="button" className="linklike" disabled={!changed} onClick={() => setCrop(n, { x: 0.5, y: 0.5, zoom: 1 })}>Centre</button>
+            </div>
+          );
+        })}
+      </div>
+      <TextTools kinds={kinds} adj={adj} onAdj={setText} />
+      {items.length > k && (
+        <div className="rp-arr-extra">
+          <span className="field-hint">Left out (the format has {plural(boxesAll.length, "box", "boxes")} here):</span>
+          {items.slice(k).map((x, m) => (
+            <button key={x.i} type="button" className="rp-arr-thumb" title="Put this photo in the last box" onClick={() => swap(k - 1, k + m)}>
+              <img src={j.photos[x.i].thumb || j.photos[x.i].url} alt={j.photos[x.i].name} />
+            </button>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+// Size sliders + Reset for each text (moving is by dragging the text, or the arrow keys on it).
+function TextTools({ kinds, adj, onAdj }) {
+  if (!kinds.length) return null;
+  return (
+    <div className="rp-arr-tools">
+      {kinds.map((kd) => (
+        <div key={kd} className="rp-arr-tool">
+          <span className="rp-arr-tlabel">{TEXT_LABEL[kd]}</span>
+          <label className="rp-arr-zoom"><span>Size</span>
+            <input type="range" min={0.5} max={2} step={0.05} value={adj[kd].scale} onChange={(e) => onAdj(kd, { ...adj[kd], scale: Number(e.target.value) })} aria-label={`${TEXT_LABEL[kd]} size`} />
+          </label>
+          <button type="button" className="linklike" disabled={!moved(adj[kd])} onClick={() => onAdj(kd, ADJ0)}>Reset</button>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+const FONT = { kanz: "\"Al-Kanz\", \"Noto Naskh Arabic\", serif", helv: "Helvetica, Arial, sans-serif", helvb: "Helvetica, Arial, sans-serif" };
+const light = (hex) => { const n = parseInt(hex.slice(1), 16); return (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) > 150; };
+
+// The texts over the place (SVG): each drawn where the report puts it, moved (dx, dy mm) and resized (scale)
+// around its anchor — the same sums as the report. Over the format's design (plain) they look as they will print;
+// without it the boxes around texts are shown dashed and the texts get an outline so they can be read.
+function TextLayer({ w, h, oy, scale, frames, items, adj, onAdj, plain }) {
+  const drag = useRef(null);
+  const down = (e, kd) => {
+    e.preventDefault(); e.stopPropagation();
+    e.currentTarget.focus();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    drag.current = { kd, x: e.clientX, y: e.clientY, a: adj[kd] };
+  };
+  const move = (e) => {
+    const d = drag.current;
+    if (d) onAdj(d.kd, { ...d.a, dx: d.a.dx + (e.clientX - d.x) / scale, dy: d.a.dy + (e.clientY - d.y) / scale });
+  };
+  const up = () => { drag.current = null; };
+  const key = (e, kd) => {
+    const step = e.shiftKey ? 2 : 0.5; // mm
+    const dx = { ArrowLeft: -step, ArrowRight: step }[e.key] || 0, dy = { ArrowUp: -step, ArrowDown: step }[e.key] || 0;
+    if (!dx && !dy) return;
+    e.preventDefault();
+    onAdj(kd, { ...adj[kd], dx: adj[kd].dx + dx, dy: adj[kd].dy + dy });
+  };
+  const s = scale;
+  return (
+    <svg className="rp-arr-svg" width={w * s} height={h * s} viewBox={`0 ${oy * s} ${w * s} ${h * s}`}>
+      {frames.map((f, i) => <rect key={i} x={f.x * s} y={f.y * s} width={f.w * s} height={f.h * s} rx={4} className="rp-arr-tframe" />)}
+      {items.map(({ k: kd, i, v }) => {
+        const a = adj[kd];
+        const [ax, ay] = v.anchor;
+        const ys = v.lines.map((l) => l.base);
+        const box = { x: Math.min(...v.lines.map((l) => l.x)), y: Math.min(...ys) - v.size * 0.95, w: Math.max(...v.lines.map((l) => l.x + l.w)) - Math.min(...v.lines.map((l) => l.x)), h: Math.max(...ys) - Math.min(...ys) + v.size * 1.3 };
+        const outline = light(v.color) ? "rgba(0,0,0,.55)" : "rgba(255,255,255,.8)";
+        return (
+          <g key={`${kd}-${i}`} className="rp-arr-text" tabIndex={0} role="img" aria-label={`${TEXT_LABEL[kd]}: drag it, or use the arrow keys, to move it`}
+            transform={`translate(${a.dx * s} ${a.dy * s}) translate(${ax * s} ${ay * s}) scale(${a.scale}) translate(${-ax * s} ${-ay * s})`}
+            onPointerDown={(e) => down(e, kd)} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onKeyDown={(e) => key(e, kd)}>
+            <rect x={box.x * s} y={box.y * s} width={Math.max(box.w, 4) * s} height={box.h * s} className="rp-arr-hit" />
+            {v.lines.map((l, n) => (
+              <text key={n} x={(l.x + l.w / 2) * s} y={l.base * s} fontSize={v.size * s} fontFamily={FONT[v.font]} fontWeight={v.font === "helvb" ? 700 : 400}
+                textAnchor="middle" direction={v.rtl ? "rtl" : "ltr"} textLength={Math.max(l.w, 0.1) * s} lengthAdjust="spacingAndGlyphs"
+                fill={v.color} {...(plain ? {} : { stroke: outline, strokeWidth: Math.max(1, v.size * s * 0.06), paintOrder: "stroke" })}>{l.t}</text>
+            ))}
+          </g>
+        );
+      })}
+    </svg>
+  );
+}
+
+// One box: the photo covers it (zoom 1 = just covers); drag (or the arrow keys) to move it.
+function Frame({ b, scale, photo, crop, onCrop, n }) {
+  const [nat, setNat] = useState(null);
+  const drag = useRef(null);
+  const bw = b.w * scale, bh = b.h * scale;
+  // the same sums as the report (coverPlace on the server), in px from the box's top-left
+  let at = null;
+  if (nat) {
+    const r = Math.max(bw / nat.w, bh / nat.h) * crop.zoom;
+    const w = nat.w * r, h = nat.h * r;
+    at = { left: Math.min(0, Math.max(bw - w, bw / 2 - crop.x * w)), top: Math.min(0, Math.max(bh - h, bh / 2 - crop.y * h)), w, h };
+  }
+  const fromPlace = (left, top, w, h) => {
+    const l = Math.min(0, Math.max(bw - w, left)), t = Math.min(0, Math.max(bh - h, top));
+    return { x: Math.min(1, Math.max(0, (bw / 2 - l) / w)), y: Math.min(1, Math.max(0, (bh / 2 - t) / h)), zoom: crop.zoom };
+  };
+  const down = (e) => {
+    if (!at) return;
+    e.preventDefault();
+    e.currentTarget.focus();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    drag.current = { x: e.clientX, y: e.clientY, at };
+  };
+  const move = (e) => {
+    const d = drag.current;
+    if (d) onCrop(fromPlace(d.at.left + e.clientX - d.x, d.at.top + e.clientY - d.y, d.at.w, d.at.h));
+  };
+  const up = () => { drag.current = null; };
+  const key = (e) => {
+    if (!at) return;
+    const step = e.shiftKey ? 20 : 5;
+    const dx = { ArrowLeft: -step, ArrowRight: step }[e.key] || 0, dy = { ArrowUp: -step, ArrowDown: step }[e.key] || 0;
+    if (!dx && !dy) return;
+    e.preventDefault();
+    onCrop(fromPlace(at.left + dx, at.top + dy, at.w, at.h));
+  };
+  return (
+    <div className="rp-arr-frame" style={{ left: b.x * scale, top: b.y * scale, width: bw, height: bh }} tabIndex={0} role="img"
+      aria-label={`Photo ${n + 1} (${photo.name}): drag it, or use the arrow keys, to choose the part that shows`}
+      onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onKeyDown={key}>
+      <img src={photo.view || photo.url} alt="" draggable={false} onLoad={(e) => setNat({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })}
+        style={at ? { left: at.left, top: at.top, width: at.w, height: at.h } : { opacity: 0 }} />
+      <span className="rp-ph-n">{n + 1}</span>
+    </div>
+  );
+}
+
 const missingWords = (f) => (!f.has ? [] : [!f.has.title && "Title", !f.has.date && "Date", !f.has.description && "Description"].filter(Boolean));
 const fmtAt = (d) => new Date(d).toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" });
 
@@ -593,7 +930,7 @@ function Formats({ formats, reload, maxMb, fail, setMsg }) {
           <li>Optional: type <b>Title</b> and <b>Date</b> where the report's title and date go (Media types them on Choose photos, in Lisan ud Dawat or English), and draw a box with the word <b>Description</b> inside it next to each Jamaat for its description (it is written inside that box, on as many lines as needed).</li>
           <li>Save it as a PDF (text must stay text, not a picture) and upload it. Then check it with <b>Sample PDF</b>.</li>
         </ol>
-        <p className="field-hint">Photos are shown whole (not cut), centred in their box, at the photo size you set. If a Jamaat has fewer photos than boxes, its photos are centred and the empty boxes are removed.</p>
+        <p className="field-hint">Each photo fills its box, like a frame in Canva: a photo of a different shape is cut to fit (from its centre; which part shows can be changed when generating, in Arrange photos). If a Jamaat has fewer photos than boxes, its photos are centred and the empty boxes are removed.</p>
       </section>
 
       <section className="panel rp-add">
@@ -635,7 +972,7 @@ function FormatCard({ f, reload, maxMb, fail, setMsg }) {
     if (!file) return;
     if (file.size > maxMb * 1048576) throw new Error(`The PDF is too large (largest ${maxMb} MB).`);
     const r = await reportFormatReplace(f.id, file);
-    setMsg({ type: "ok", text: `New PDF for “${f.name}”: ${r.format.summary} The photo size was set from its first box — check it with “Sample PDF”.` });
+    setMsg({ type: "ok", text: `New PDF for “${f.name}”: ${r.format.summary} Check it with “Sample PDF”.` });
     await reload();
   });
   const del = async () => {
@@ -656,15 +993,18 @@ function FormatCard({ f, reload, maxMb, fail, setMsg }) {
         <label className="field rp-field"><span className="field-label">Name</span>
           <input className="input" maxLength={120} value={name} onChange={(e) => setName(e.target.value)} />
         </label>
-        <label className="field rp-mm"><span className="field-label">Photo width (mm)</span>
-          <input className="input" type="number" min={5} max={600} step="0.5" value={w} onChange={(e) => setW(e.target.value)} />
-        </label>
-        <label className="field rp-mm"><span className="field-label">Photo height (mm)</span>
-          <input className="input" type="number" min={5} max={600} step="0.5" value={h} onChange={(e) => setH(e.target.value)} />
-        </label>
+        {f.boxless > 0 && <>
+          <label className="field rp-mm"><span className="field-label">Photo width (mm)</span>
+            <input className="input" type="number" min={5} max={600} step="0.5" value={w} onChange={(e) => setW(e.target.value)} />
+          </label>
+          <label className="field rp-mm"><span className="field-label">Photo height (mm)</span>
+            <input className="input" type="number" min={5} max={600} step="0.5" value={h} onChange={(e) => setH(e.target.value)} />
+          </label>
+        </>}
         <button type="button" className="btn btn-primary rp-go" disabled={!dirty || !!busy || !name.trim()} onClick={save}>{busy === "save" ? "Saving…" : "Save"}</button>
       </div>
-      {f.suggested && <p className="field-hint">The first Image box is about {f.suggested.w + 4} × {f.suggested.h + 4} mm. Each photo is fitted whole inside the photo size, centred in its box.</p>}
+      <p className="field-hint">Each photo fills its Image box (like a frame in Canva): a photo of a different shape is cut to the box from its centre. Which part shows can be changed when generating (Arrange photos).
+        {f.boxless > 0 && ` ${f.boxless === f.photos * f.slots ? "The word Image has" : `${plural(f.boxless, "Image word")} ${f.boxless === 1 ? "has" : "have"}`} no box drawn around it, so the photo there is the size above, centred on the word.`}</p>
       <div className="rp-fmt-actions">
         <button type="button" className="btn btn-ghost" disabled={!!busy} onClick={() => run("sample", () => reportFormatSample(f.id, w, h))}>{busy === "sample" ? "Making…" : "Sample PDF"}</button>
         <button type="button" className="btn btn-ghost" disabled={!!busy} onClick={() => run("file", () => reportFormatFile(f.id))}>Download PDF</button>

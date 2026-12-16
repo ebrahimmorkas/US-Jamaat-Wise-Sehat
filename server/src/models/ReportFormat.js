@@ -11,7 +11,7 @@ const reportFormatSchema = new mongoose.Schema(
     file: { type: Buffer, required: true, select: false }, // the PDF itself
     layout: { type: mongoose.Schema.Types.Mixed, required: true },
     summary: { type: String, default: "" }, // e.g. "3 Jamaats on each page, 2 photos each, with the Jamiat name."
-    photoW: { type: Number, min: 5, max: 600 }, // photo size in mm (whole photo fitted inside, centred in its box)
+    photoW: { type: Number, min: 5, max: 600 }, // photo size in mm: only for an Image word with no box drawn around it (a box is filled by its photo)
     photoH: { type: Number, min: 5, max: 600 },
     createdBy: String,
     updatedBy: String,

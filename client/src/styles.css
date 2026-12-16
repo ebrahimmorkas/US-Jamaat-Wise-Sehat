@@ -2561,3 +2561,35 @@ textarea.input.kanz-input { min-height: 96px; resize: vertical; }
 .rs-acts { display: inline-flex; flex-wrap: wrap; gap: 4px; }
 .rs-acts .rs-tag { padding: 2px 8px; font-size: 12px; }
 .rs-act .fv-act-head .pill { font-size: 11px; }
+
+/* Reports: Arrange photos (Generate) — each photo fills its box like a frame in Canva */
+.rp-arr { margin-top: 16px; border-top: 1px solid var(--border); padding-top: 14px; }
+.rp-arr-head { display: flex; flex-wrap: wrap; gap: 12px 20px; justify-content: space-between; align-items: flex-start; margin-bottom: 12px; }
+.rp-arr-head h2 { font-size: 16px; margin: 0 0 4px; }
+.rp-arr-head .field-hint { max-width: 720px; margin: 0; }
+.rp-arr-act, .rp-arr-foot { display: flex; gap: 10px; flex-wrap: wrap; }
+.rp-arr-foot { justify-content: flex-end; margin: 6px 0 4px; }
+.rp-arr-jm { padding: 12px 14px; margin-bottom: 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-2); }
+.rp-arr-scroll { max-width: 100%; overflow-x: auto; }
+.rp-arr-stage { position: relative; }
+.rp-arr-frame { position: absolute; overflow: hidden; background: var(--surface); border: 1px dashed var(--border-strong); border-radius: 2px; cursor: grab; touch-action: none; user-select: none; }
+.rp-arr-frame:active { cursor: grabbing; }
+.rp-arr-frame:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.rp-arr-frame img { position: absolute; max-width: none; pointer-events: none; }
+.rp-arr-tools { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-top: 10px; }
+.rp-arr-tool { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+.rp-arr-num { min-width: 22px; height: 22px; border-radius: 99px; background: var(--brand); color: var(--brand-ink); font-weight: 700; font-size: 12px; display: inline-flex; align-items: center; justify-content: center; }
+.rp-arr-zoom { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-2); }
+.rp-arr-zoom input { width: 110px; }
+.rp-arr-extra { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
+.rp-arr-thumb { width: 52px; height: 52px; padding: 0; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; cursor: pointer; background: var(--surface); }
+.rp-arr-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.rp-arr-svg { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; }
+.rp-arr-tframe { fill: none; stroke: var(--border-strong); stroke-dasharray: 4 3; }
+.rp-arr-text { pointer-events: all; cursor: move; outline: none; }
+.rp-arr-hit { fill: transparent; stroke: transparent; }
+.rp-arr-text:hover .rp-arr-hit, .rp-arr-text:focus-visible .rp-arr-hit { stroke: var(--brand); stroke-dasharray: 3 2; }
+.rp-arr-tlabel { font-weight: 600; color: var(--ink-2); min-width: 72px; }
+.rp-arr-stage { background: repeating-conic-gradient(var(--surface-2) 0 25%, var(--surface) 0 50%) 0 0 / 16px 16px; }
+/* over the format's design: as it will print (no helper outlines) */
+.rp-arr-stage.has-design .rp-arr-frame { border: 0; border-radius: 0; background: transparent; }
