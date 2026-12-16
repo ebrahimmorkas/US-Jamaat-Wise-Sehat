@@ -1,12 +1,24 @@
+const { mongoose } = require("../db");
+
 // The photos Media chose for a Jamaat's place in a form's report (in this order).
 // No pick = the first photos the Jamaat uploaded (as many as the form's "photos per Jamaat").
-const { mongoose } = require("../db");
+// crops: how a photo sits in its box (set on Generate, Arrange photos): x, y (0 to 1) = the point of the photo at
+// the box's centre, zoom 1 to 5 (1 = just covers the box). A photo with no crop is centred.
+const cropSchema = new mongoose.Schema(
+  { upload: { type: mongoose.Schema.Types.ObjectId, required: true }, x: Number, y: Number, zoom: Number },
+  { _id: false }
+);
+
+// texts: the Jamaat's name, Jamiat name and description moved (dx, dy in mm, dy down) / resized (scale) on Arrange photos.
+const adjustSchema = new mongoose.Schema({ dx: Number, dy: Number, scale: Number }, { _id: false });
 
 const reportPickSchema = new mongoose.Schema(
   {
     form: { type: mongoose.Schema.Types.ObjectId, ref: "Form", required: true },
     jamaat: { type: mongoose.Schema.Types.ObjectId, ref: "Jamaat", required: true },
     uploads: { type: [mongoose.Schema.Types.ObjectId], default: [] },
+    crops: { type: [cropSchema], default: [] },
+    texts: { type: new mongoose.Schema({ jamaat: adjustSchema, jamiat: adjustSchema, description: adjustSchema }, { _id: false }) },
     by: { type: new mongoose.Schema({ email: String, name: String, role: String }, { _id: false }) },
   },
   { timestamps: true }

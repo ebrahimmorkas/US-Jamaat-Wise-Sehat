@@ -122,7 +122,8 @@ const TOPICS = {
     text: (role) => [
       `**Generate a report** (Reports page${role === "superadmin" ? " → Generate report" : ""})`,
       `1. Choose a form (one with photo questions) and a format. Change the report's file name if you want.`,
-      `2. Click **Generate**. The format's page is repeated with each Jamaat's names and photos (Jamiat, then Jamaat A–Z)${role === "jc" ? ", only your Jamaats" : ""}; empty places on the last page are left out. You also get a separate PDF of the Jamaats that haven't filled the form.`,
+      `2. Click **Generate**. The format's page is repeated with each Jamaat's names and photos (Jamiat, then Jamaat A–Z)${role === "jc" ? ", only your Jamaats" : ""}; empty places on the last page are left out. Each photo fills its box (cut to the box's shape, like Canva). You also get a separate PDF of the Jamaats that haven't filled the form.`,
+      ...(role === "superadmin" ? ["   Before the report is made, **Arrange photos** shows each Jamaat as it will be in the report: drag a photo to choose the part that shows, use the Zoom slider, and the ◀ ▶ arrows to swap photos; drag a name, Jamiat name or description to move it and use its Size slider (the title and date are arranged once, for every page). Names are fitted inside their box automatically. It saves by itself and is kept for the form; then click **Make the report**."] : []),
       "3. **Generated reports** below lists earlier ones: Generate again, or Download while the file is kept.",
       "Media chooses which photos go in the report, and types its title, date and descriptions.",
     ],
@@ -140,7 +141,7 @@ const TOPICS = {
     about: "upload or change a report format (PDF)",
     text: () => [
       "**Report formats** (Reports → Formats; Media can do this too)",
-      "Upload a one-page PDF: borders and background, a box with the word **Image** where each photo goes, the words **Jamiat** and **Jamaat** where the names go, and optionally **Title**, **Date** and a box with **Description**. Set the photo size in mm, then download the sample PDF to check it.",
+      "Upload a one-page PDF: borders and background, a box with the word **Image** where each photo goes, the words **Jamiat** and **Jamaat** where the names go, and optionally **Title**, **Date** and a box with **Description**. Each photo fills its Image box like a frame in Canva (the photo size in mm is used only where the word Image has no box around it). Download the sample PDF to check it.",
     ],
   },
   masters: {
