@@ -8,6 +8,13 @@ const num = (v, fallback) => {
   return Number.isFinite(n) && n >= 0 ? n : fallback;
 };
 
+// Several accounts of one storage (e.g. 5 ImageKit accounts): account 1 uses the plain names (IMAGEKIT_PRIVATE_KEY …),
+// account 2 the same names ending in _2 (IMAGEKIT_PRIVATE_KEY_2 …), and so on up to _20 (gaps are fine).
+// The number is kept in every file saved with that account: never renumber or remove an account whose files are used.
+const MAX_ACCOUNTS = 20;
+const accounts = (read) => Array.from({ length: MAX_ACCOUNTS }, (_, i) => ({ n: i + 1, ...read(i ? `_${i + 1}` : "") }));
+const env = (name) => (process.env[name] || "").trim();
+
 const list = (v, fallback) => String(v || fallback).split(",").map((s) => s.trim().toLowerCase().replace(/^\./, "")).filter(Boolean);
 
 const config = {
@@ -80,16 +87,19 @@ const config = {
   // Files are private; the server hands signed links that expire. The URL endpoint is optional
   // (it is read from each upload's answer), but a full "https://ik.imagekit.io/<id>" is used for the CSP.
   imagekit: {
-    privateKey: (process.env.IMAGEKIT_PRIVATE_KEY || "").trim(),
-    publicKey: (process.env.IMAGEKIT_PUBLIC_KEY || "").trim(),
-    urlEndpoint: (process.env.IMAGEKIT_URL_ENDPOINT || "").trim().replace(/\/+$/, ""),
     folder: (process.env.IMAGEKIT_FOLDER || "/umoor-sehhat/stats").trim(),
+    accounts: accounts((x) => ({
+      privateKey: env(`IMAGEKIT_PRIVATE_KEY${x}`),
+      publicKey: env(`IMAGEKIT_PUBLIC_KEY${x}`),
+      urlEndpoint: env(`IMAGEKIT_URL_ENDPOINT${x}`).replace(/\/+$/, ""),
+    })),
   },
 
   // ---- Where uploaded images / files are kept (switchable, see services/storage) ----
   // STORAGE_PROVIDER = imagekit (default) | local | s3 | cloudinary. The Super Admin switches in the portal
-  // (Settings → Image storage); ImageKit is always the backup. Each file remembers where it was saved,
-  // so switching never breaks older files. Keys only here (Render), never in the database.
+  // (Settings → Image storage); ImageKit is always the backup. Each provider can have several accounts
+  // (see accounts() above): an upload that fails in one goes on to the next. Each file remembers its provider
+  // and account, so switching never breaks older files. Keys only here (Render), never in the database.
   storage: {
     provider: (process.env.STORAGE_PROVIDER || "").trim().toLowerCase(),
     // Signs the links of files kept on this server (empty = derived from JWT_ACCESS_SECRET).
@@ -100,23 +110,23 @@ const config = {
       // restart / deploy unless a Render Disk is attached (LOCAL_UPLOAD_DIR = its mount path). On by default when testing.
       on: process.env.LOCAL_UPLOADS != null ? /^(1|true|yes)$/i.test(String(process.env.LOCAL_UPLOADS).trim()) : process.env.NODE_ENV !== "production",
     },
-    s3: {
-      bucket: (process.env.S3_BUCKET || "").trim(),
-      region: (process.env.S3_REGION || "").trim(),
-      accessKeyId: (process.env.S3_ACCESS_KEY_ID || "").trim(),
-      secretAccessKey: (process.env.S3_SECRET_ACCESS_KEY || "").trim(),
-      endpoint: (process.env.S3_ENDPOINT || "").trim().replace(/\/+$/, ""), // empty = AWS; or R2 / Wasabi / MinIO …
-      publicUrl: (process.env.S3_PUBLIC_URL || "").trim().replace(/\/+$/, ""), // where public files open (email images)
-    },
-    cloudinary: (() => {
-      // CLOUDINARY_URL=cloudinary://<key>:<secret>@<cloud name>, or the three values separately.
-      const m = /^cloudinary:\/\/([^:]+):([^@]+)@(.+)$/.exec((process.env.CLOUDINARY_URL || "").trim());
+    s3: accounts((x) => ({
+      bucket: env(`S3_BUCKET${x}`),
+      region: env(`S3_REGION${x}`),
+      accessKeyId: env(`S3_ACCESS_KEY_ID${x}`),
+      secretAccessKey: env(`S3_SECRET_ACCESS_KEY${x}`),
+      endpoint: env(`S3_ENDPOINT${x}`).replace(/\/+$/, ""), // empty = AWS; or R2 / Wasabi / MinIO …
+      publicUrl: env(`S3_PUBLIC_URL${x}`).replace(/\/+$/, ""), // where public files open (email images)
+    })),
+    // CLOUDINARY_URL=cloudinary://<key>:<secret>@<cloud name>, or the three values separately (+ _2, _3 … for more accounts).
+    cloudinary: accounts((x) => {
+      const m = /^cloudinary:\/\/([^:]+):([^@]+)@(.+)$/.exec(env(`CLOUDINARY_URL${x}`));
       return {
-        cloudName: (process.env.CLOUDINARY_CLOUD_NAME || (m && m[3]) || "").trim(),
-        apiKey: (process.env.CLOUDINARY_API_KEY || (m && m[1]) || "").trim(),
-        apiSecret: (process.env.CLOUDINARY_API_SECRET || (m && m[2]) || "").trim(),
+        cloudName: env(`CLOUDINARY_CLOUD_NAME${x}`) || (m ? m[3].trim() : ""),
+        apiKey: env(`CLOUDINARY_API_KEY${x}`) || (m ? m[1].trim() : ""),
+        apiSecret: env(`CLOUDINARY_API_SECRET${x}`) || (m ? m[2].trim() : ""),
       };
-    })(),
+    }),
   },
 
   // ---- Contact details used in email templates ({{Contact …}} variables). Change them on Render any time. ----

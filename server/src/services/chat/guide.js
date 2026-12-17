@@ -156,7 +156,7 @@ const TOPICS = {
     roles: ["superadmin"],
     about: "Settings: where images are stored, email service",
     text: () => [
-      "**Settings page**: choose where images are stored (ImageKit, the default and backup; Local; Amazon S3; Cloudinary), with Use this and Test it.",
+      "**Settings page**: choose where images are stored (ImageKit, the default and backup; Local; Amazon S3; Cloudinary), with Use this. A storage can have several accounts (keys on Render ending in _2, _3 …): if one fails, for example its free space is used up, uploads go to the next account automatically; each account is listed with its own Test it button and shows when it last failed.",
       "The email service (Nodemailer or SendGrid) is under Send email → Settings.",
     ],
   },

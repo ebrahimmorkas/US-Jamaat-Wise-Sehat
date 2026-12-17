@@ -328,7 +328,7 @@ export const emailSetProvider = (provider) => raw("/api/emails/settings/provider
 // Image storage (Super Admin): where new uploads are saved.
 export const storageSettings = () => raw("/api/storage/settings");
 export const storageSet = (provider) => raw("/api/storage/settings", { method: "PUT", body: { provider } });
-export const storageTest = (provider) => raw("/api/storage/test", { method: "POST", body: { provider } });
+export const storageTest = (provider, account = 1) => raw("/api/storage/test", { method: "POST", body: { provider, account } });
 export const emailTest = (provider) => raw("/api/emails/settings/test", { method: "POST", body: { provider } });
 
 // Email templates, variables, images / documents inside emails, preview

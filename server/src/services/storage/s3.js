@@ -3,14 +3,15 @@
 // S3 can't make smaller copies, so this server resizes when needed (reports, thumbnails are the original).
 // Public files (images inside emails) need S3_PUBLIC_URL (a bucket / CDN address that allows reading
 // the "public/" folder); without it they get a 7-day link (the longest S3 allows).
+// Several accounts: every function gets the account `a` (bucket, region, keys … see config).
 const crypto = require("crypto");
 const config = require("../../config");
 const { StorageError, uniqueName, cleanFolder, sizeOf } = require("./common");
 
 const PREFIX = "s3:";
 const MAX_SECONDS = 7 * 24 * 3600; // S3's limit for a pre-signed link
-const c = () => config.storage.s3;
-const configured = () => !!(c().bucket && c().region && c().accessKeyId && c().secretAccessKey);
+const accounts = () => config.storage.s3;
+const configured = (a) => !!(a && a.bucket && a.region && a.accessKeyId && a.secretAccessKey);
 const keyOf = (fileId) => String(fileId || "").slice(PREFIX.length);
 
 const hmac = (k, s) => crypto.createHmac("sha256", k).update(s).digest();
@@ -19,7 +20,7 @@ const enc = (s) => encodeURIComponent(s).replace(/[!'()*]/g, (ch) => `%${ch.char
 const encKey = (key) => key.split("/").map(enc).join("/");
 
 /** Where a key lives: virtual-hosted AWS address, or path-style on a custom endpoint. */
-function target(key, s = c()) {
+function target(key, s) {
   if (s.endpoint) {
     const u = new URL(s.endpoint);
     return { host: u.host, origin: u.origin, path: `${u.pathname.replace(/\/+$/, "")}/${enc(s.bucket)}/${encKey(key)}` };
@@ -33,9 +34,8 @@ function signingKey(secret, date, region) {
 const stamp = (d) => d.toISOString().replace(/[:-]|\.\d{3}/g, ""); // 20130524T000000Z
 
 /** A signed request (upload / delete). */
-async function request(method, key, { body, type } = {}) {
-  const s = c();
-  const t = target(key);
+async function request(s, method, key, { body, type } = {}) {
+  const t = target(key, s);
   const amzDate = stamp(new Date());
   const date = amzDate.slice(0, 8);
   const payload = sha(body || "");
@@ -55,7 +55,7 @@ async function request(method, key, { body, type } = {}) {
 }
 
 /** A pre-signed GET link (works without keys until it expires). */
-function presign(key, seconds, { s = c(), now = new Date() } = {}) {
+function presign(s, key, seconds, { now = new Date() } = {}) {
   const t = target(key, s);
   const amzDate = stamp(now);
   const date = amzDate.slice(0, 8);
@@ -81,35 +81,34 @@ function failText(res, body) {
   return `S3 didn't accept the file${code ? ` (${code})` : ` (${res.status})`}.`;
 }
 
-async function upload(buffer, { fileName, type, folder, isPublic = false }) {
+async function upload(a, buffer, { fileName, type, folder, isPublic = false }) {
   const key = [isPublic ? "public" : "", cleanFolder(folder), uniqueName(fileName)].filter(Boolean).join("/");
-  const res = await request("PUT", key, { body: buffer, type: type || "application/octet-stream" });
+  const res = await request(a, "PUT", key, { body: buffer, type: type || "application/octet-stream" });
   if (!res.ok) throw new StorageError(failText(res, await res.text().catch(() => "")), res.status === 403 ? 503 : 502);
   const { width, height } = await sizeOf(buffer, type);
-  const t = target(key);
+  const t = target(key, a);
   return { fileId: PREFIX + key, filePath: key, url: t.origin + t.path, endpoint: t.origin, width, height };
 }
 
-async function remove(fileId) {
-  const res = await request("DELETE", keyOf(fileId));
+async function remove(a, fileId) {
+  const res = await request(a, "DELETE", keyOf(fileId));
   if (!res.ok && res.status !== 404) throw new StorageError(failText(res, await res.text().catch(() => "")));
 }
 
-function url(f, hours) {
+function url(a, f, hours) {
   const key = keyOf(f.fileId);
-  if (key.startsWith("public/") && c().publicUrl) return `${c().publicUrl}/${encKey(key)}`;
-  return presign(key, key.startsWith("public/") ? MAX_SECONDS : hours * 3600);
+  if (key.startsWith("public/") && a.publicUrl) return `${a.publicUrl}/${encKey(key)}`;
+  return presign(a, key, key.startsWith("public/") ? MAX_SECONDS : hours * 3600);
 }
 
-async function read(f) {
+async function read(a, f) {
   let res;
-  try { res = await fetch(presign(keyOf(f.fileId), 600), { signal: AbortSignal.timeout(60000) }); } catch { throw new StorageError("Couldn't reach S3. Try again."); }
+  try { res = await fetch(presign(a, keyOf(f.fileId), 600), { signal: AbortSignal.timeout(60000) }); } catch { throw new StorageError("Couldn't reach S3. Try again."); }
   if (!res.ok) throw new StorageError(res.status === 404 ? "The file is no longer in S3." : failText(res, await res.text().catch(() => "")));
   return { bytes: Buffer.from(await res.arrayBuffer()), type: res.headers.get("content-type") || f.type || "" };
 }
 
-function origins() {
-  const s = c();
+function origins(s) {
   const list = new Set();
   try { if (s.bucket) list.add(new URL(target("x", s).origin).origin); } catch { /* not set up */ }
   try { if (s.publicUrl) list.add(new URL(s.publicUrl).origin); } catch { /* ignore */ }
@@ -118,10 +117,11 @@ function origins() {
 
 module.exports = {
   label: "Amazon S3",
-  configured,
+  accounts, configured,
   needs: ["S3_BUCKET", "S3_REGION (e.g. ap-south-1)", "S3_ACCESS_KEY_ID", "S3_SECRET_ACCESS_KEY", "S3_PUBLIC_URL (optional: address that opens the public/ folder, for images inside emails)", "S3_ENDPOINT (optional: only for R2 / Wasabi / other S3-compatible storage)"],
   resizes: false,
   expires: true,
   upload, remove, url, read, origins,
+  about: (a) => `${a.bucket}${a.region ? ` (${a.region})` : ""}`, // not secret
   _test: { presign, target },
 };
