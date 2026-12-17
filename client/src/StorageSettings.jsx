@@ -5,6 +5,8 @@ import { AuthError, storageSet, storageSettings, storageTest } from "./lib/api";
 
 // Super Admin → Settings → Image storage: where new uploads are saved (like the email provider choice).
 // Every file remembers where it was saved, so switching never breaks older files.
+// A provider can have several accounts (keys on Render ending in _2, _3 …): an upload that fails in one
+// goes on to the next, so uploads don't stop when one account is full.
 const ABOUT = {
   imagekit: "Saves, resizes and shows pictures; private files open with links that expire. The default, and always the backup: if the chosen storage fails or isn't set up, files are saved here instead.",
   local: "Files are kept on the server itself (no outside service). On Render they are lost at every restart or deploy unless a Render Disk is attached — only use it with a disk. The server makes the smaller copies.",
@@ -27,13 +29,16 @@ export default function StorageSettings({ onAuthExpired }) {
     setBusy(`use-${p.name}`); setMsg(null);
     try { setS(await storageSet(p.name)); setMsg({ type: "ok", text: `New uploads are now saved in ${p.label}. Files saved earlier stay where they are and keep opening.` }); } catch (e) { fail(e); } finally { setBusy(""); }
   };
-  const test = async (p) => {
-    setBusy(`test-${p.name}`); setMsg(null);
+  const test = async (p, n = 1) => {
+    setBusy(`test-${p.name}-${n}`); setMsg(null);
     try {
-      const r = await storageTest(p.name);
-      setMsg({ type: "ok", text: `${p.label} works: a test picture was saved, read back, made smaller and removed (${(r.ms / 1000).toFixed(1)} s).` });
-    } catch (e) { fail(e); } finally { setBusy(""); }
+      const r = await storageTest(p.name, n);
+      setMsg({ type: "ok", text: `${r.label || p.label} works: a test picture was saved, read back, made smaller and removed (${(r.ms / 1000).toFixed(1)} s).` });
+    } catch (e) { fail(e); } finally { setBusy(""); storageSettings().then(setS).catch(() => {}); }
   };
+  // The Render setting names for the next account: IMAGEKIT_PRIVATE_KEY -> IMAGEKIT_PRIVATE_KEY_2
+  const nextNames = (p) => p.needs.map((x) => x.replace(/^([A-Z0-9_]+)/, `$1_${p.next}`).replace(/\b(CLOUDINARY_(?:CLOUD_NAME|API_KEY|API_SECRET))\b(?!_)/g, `$1_${p.next}`));
+  const when = (t) => new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
   return (
     <>
@@ -54,17 +59,44 @@ export default function StorageSettings({ onAuthExpired }) {
                   </div>
                   <p className="em-prov-sub">{ABOUT[p.name]}</p>
                   <div className={`em-prov-state${p.configured ? " ok" : ""}`}>
-                    {p.configured ? <>✓ Set up on the server</> : <>Not set up on the server. Add these on Render: <ul>{p.needs.map((x) => <li key={x}><code>{x}</code></li>)}</ul></>}
+                    {p.configured
+                      ? <>✓ Set up on the server{p.accounts.length > 1 ? ` — ${p.accounts.length} accounts, tried in this order` : ""}</>
+                      : <>Not set up on the server. Add these on Render: <ul>{p.needs.map((x) => <li key={x}><code>{x}</code></li>)}</ul></>}
                   </div>
+                  {p.configured && (
+                    <ul className="st-accts">
+                      {p.accounts.map((a) => (
+                        <li key={a.n} className={a.resting ? "is-resting" : ""}>
+                          <div className="st-acct-main">
+                            <strong>{p.accounts.length > 1 || a.n > 1 ? `Account #${a.n}` : "Account"}</strong>
+                            {a.about && <span className="st-acct-about">{a.about}</span>}
+                            {a.resting
+                              ? <span className="pill warn" title={a.error}>Failed at {when(a.failedAt)} — skipped for now</span>
+                              : a.error ? <span className="pill info" title={a.error}>Failed at {when(a.failedAt)}, trying again</span> : null}
+                            {a.error && <div className="st-acct-err">{a.error}</div>}
+                          </div>
+                          <button type="button" className="btn btn-ghost btn-sm" disabled={!!busy} onClick={() => test(p, a.n)}>{busy === `test-${p.name}-${a.n}` ? "Testing…" : "Test it"}</button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {p.configured && p.next > 0 && (
+                    <details className="st-more">
+                      <summary>Add another {p.label} account</summary>
+                      <p>If an account fails (for example its free space is used up), new uploads go to the next account automatically. On Render, add the same settings ending in <code>_{p.next}</code>, then redeploy:</p>
+                      <ul>{nextNames(p).map((x) => <li key={x}><code>{x}</code></li>)}</ul>
+                      <p>Never remove or renumber an account while files saved in it are still used — they open only with that account's keys.</p>
+                    </details>
+                  )}
                   <div className="em-prov-actions">
                     {!on && <button type="button" className="btn btn-primary" disabled={!!busy || !p.configured} onClick={() => use(p)} title={p.configured ? "" : "Set it up on the server first"}>{busy === `use-${p.name}` ? "Switching…" : "Use this"}</button>}
-                    <button type="button" className="btn btn-ghost" disabled={!!busy || !p.configured} onClick={() => test(p)}>{busy === `test-${p.name}` ? "Testing…" : "Test it"}</button>
+                    {!p.configured && <button type="button" className="btn btn-ghost" disabled>Test it</button>}
                   </div>
                 </section>
               );
             })}
           </div>
-          <p className="field-hint em-note">Keys are kept only in the server settings (Render), never in the portal. Switching takes effect at once for new uploads; files saved earlier stay in the storage they were saved in and keep opening (keep that storage's keys on the server).</p>
+          <p className="field-hint em-note">Keys are kept only in the server settings (Render), never in the portal. Switching takes effect at once for new uploads; files saved earlier stay in the storage they were saved in and keep opening (keep that storage's keys on the server). When an account fails, uploads move to the next account at once and the failed one is skipped for {s.restMinutes} minutes, then tried again.</p>
         </>
       )}
     </>
