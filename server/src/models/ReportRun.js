@@ -16,6 +16,13 @@ const reportRunSchema = new mongoose.Schema(
     pages: Number,
     jamaats: Number,
     photos: Number,
+    // made only for these (empty = every Jamaat / every photo): whole Jamiats, and single Jamaats; the label shows their names
+    onlyJamiats: [{ type: mongoose.Schema.Types.ObjectId, ref: "Jamiat" }],
+    onlyJamaats: [{ type: mongoose.Schema.Types.ObjectId, ref: "Jamaat" }],
+    order: { type: String, default: "jamiat" }, // "jamiat" | "category"
+    onlyCategories: [{ type: mongoose.Schema.Types.ObjectId, ref: "ActivityCategory" }], // only photos of these
+    onlyLabel: { type: String, default: "" },        // everything chosen (Jamiats / Jamaats · categories)
+    onlyJamaatLabel: { type: String, default: "" },  // the Jamiats / Jamaats part
   },
   { timestamps: true }
 );

@@ -57,6 +57,7 @@ const ACTIONS = [
   "reminder_sent", // "Send reminder" on a form's Jamaat status page
   "report_format_saved",    // a report format (PDF) added / changed
   "report_format_deleted",
+  "report_settings_saved",  // Report settings: the reports' font / letter sizes changed
   "report_photos_chosen",   // Media chose a Jamaat's photos / the number of photos per Jamaat
   "report_generated",       // a report (PDF) was made
   "report_photo_downloaded",
@@ -85,6 +86,8 @@ const ACTIONS = [
   "activity_created",     // Activities module: an activity added (one, or from the Excel upload: details.bulk)
   "activity_updated",
   "activity_deleted",     // status "D"
+  "activity_variable_saved",   // Activities module: a description variable added / changed
+  "activity_variable_deleted", // ... deleted (status "D")
   "activities_uploaded",  // one line per Excel upload: rows, added, failed
 ];
 

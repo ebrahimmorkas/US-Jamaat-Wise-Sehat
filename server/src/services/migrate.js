@@ -188,6 +188,14 @@ async function migrate() {
   // 9) Activities module: the category master (Tibb, Riyadah, Nazafat, Project). A missing one is added;
   //    nothing is renamed or removed (it is kept only in the database).
   await seedActivityCategories();
+
+  // 10) Reports: a place for each activity of a Jamaat (Media's photo choice / description per activity): the
+  //     unique indexes now include the activity (the old ones, one per Jamaat, are removed).
+  for (const M of [require("../models/ReportPick"), require("../models/ReportNote")]) {
+    await M.collection.updateMany({ entry: { $exists: false } }, { $set: { entry: "" } });
+    await M.syncIndexes();
+  }
+  await require("../models/ActivityVariable").syncIndexes();
 }
 
 async function seedActivityCategories() {

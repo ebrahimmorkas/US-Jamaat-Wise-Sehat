@@ -9,6 +9,7 @@ const ActivityItem = require("../models/ActivityItem");
 const ActivityCategory = require("../models/ActivityCategory");
 const { notDeleted } = require("../lib/softDelete");
 const F = require("./forms");
+const AT = require("./activityText");
 
 const pubAct = (id) => F.publicId("activity", id);
 const pubCat = (id) => F.publicId("category", id);
@@ -32,14 +33,16 @@ const activityField = (form) => (form.fields || []).find((f) => f.type === "acti
  * plus those in `previous` (an earlier response being edited: an activity deleted since stays accepted).
  */
 async function context(form, previous) {
-  const [cats, names, items] = await Promise.all([
+  const [cats, names, items, vars] = await Promise.all([
     activeCategories(),
     categoryNames(),
     ActivityItem.find({ ...notDeleted() }).select("name description category").lean(),
+    AT.variables(),
   ]);
   const active = new Set(cats.map((c) => c.id));
+  // (the description shown on the form: its variables as their fallback, e.g. "many"; the report fills them)
   const list = items.filter((a) => active.has(String(a.category)))
-    .map((a) => ({ id: String(a._id), name: a.name, description: a.description || "", category: String(a.category), categoryName: names.get(String(a.category)) || "" }))
+    .map((a) => ({ id: String(a._id), name: a.name, description: AT.fill(a.description || "", vars), category: String(a.category), categoryName: names.get(String(a.category)) || "" }))
     .sort((a, b) => a.name.localeCompare(b.name));
   const itemByToken = new Map(list.map((a) => [pubAct(a.id), a]));
   const catByToken = new Map(cats.map((c) => [pubCat(c.id), c]));

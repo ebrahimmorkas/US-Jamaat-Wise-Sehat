@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Notice from "./components/Notice";
-import FormView, { fmtWhen, myZone } from "./components/FormView";
+import FormView, { fmtWhen, myZone, imagesWanted } from "./components/FormView";
 import { confirmDialog } from "./components/ConfirmDialog";
 import { CloseIcon, DownloadIcon, EyeIcon, UploadIcon } from "./components/Icons";
 import {
@@ -57,10 +57,16 @@ const copy = async (text) => {
 const COND_TYPES = ["select", "radio", "yes_no", "multi_select", "checkbox"];
 const choicesOf = (f) => (f.type === "yes_no" ? ["Yes", "No"] : f.optionsText.split("\n").map((x) => x.trim()).filter(Boolean));
 const refOf = (f) => f.key || f.uid;
-const blankField = (type, perActivity = false) => ({
+// "Activity Image Upload": an image question asked for each activity, shown as "Please upload <n> images for
+// <activity>" (the builder lists it as its own type; it is saved as an image question with activityImage).
+const ACT_IMAGE = "activity_image";
+const ACT_IMAGE_TYPE = { key: ACT_IMAGE, label: "Activity Image Upload", group: "Activities" };
+const blankField = (type, perActivity = false) => (type === ACT_IMAGE ? {
+  ...blankField("image", true), label: "Activity images", required: true, minFiles: "2", maxFiles: "2", activityImage: true,
+} : {
   uid: uid(), type, label: type === "activity" ? "Please select the activity" : "", help: "", placeholder: "", required: type === "activity",
   optionsText: ["select", "multi_select", "radio", "checkbox"].includes(type) ? "Option 1\nOption 2" : "",
-  options: [], min: "", max: type === "rating" ? "5" : "", accept: [], size: { n: "", unit: "MB" }, maxFiles: "1",
+  options: [], min: "", max: type === "rating" ? "5" : "", accept: [], size: { n: "", unit: "MB" }, maxFiles: "1", minFiles: "",
   allowOther: true, perActivity, categories: [],
 });
 // The activity block: the Activity question and, right under it, the questions asked for each activity.
@@ -110,8 +116,9 @@ function toDraft(f) {
       options: x.options || [], optionsText: (x.options || []).map((o) => o.label).join("\n"),
       min: x.min == null ? "" : String(x.min), max: x.max == null ? "" : String(x.max), accept: x.accept || [], size: sizeIn(x.maxSizeMb),
       maxFiles: x.maxFiles == null ? "1" : String(x.maxFiles),
+      minFiles: x.minFiles == null ? "" : String(x.minFiles),
       showIf: x.showIf && x.showIf.field ? { field: x.showIf.field, values: x.showIf.values || [] } : null,
-      allowOther: x.allowOther !== false, perActivity: !!x.perActivity, categories: x.categories || [],
+      allowOther: x.allowOther !== false, perActivity: !!x.perActivity, categories: x.categories || [], activityImage: !!x.activityImage, variable: x.variable || "",
     })),
   };
 }
@@ -128,11 +135,13 @@ function toBody(d) {
     fields: d.fields.map((f) => ({
       key: f.key, type: f.type, label: f.label, help: f.help, placeholder: f.placeholder, required: f.required,
       options: f.optionsText.split("\n").map((s) => s.trim()).filter(Boolean).map((label) => ({ label, id: (f.options.find((o) => o.label === label) || {}).id })),
-      min: numOut(f.min), max: numOut(f.max), accept: f.accept, maxSizeMb: sizeOut(f.size), maxFiles: numOut(f.maxFiles),
+      min: numOut(f.min), max: numOut(f.max), accept: f.accept, maxSizeMb: sizeOut(f.size), maxFiles: numOut(f.maxFiles), minFiles: numOut(f.minFiles),
       uid: f.key ? undefined : f.uid, // new questions: conditions name them by this
       showIf: f.showIf && f.showIf.field ? f.showIf : null,
       ...(f.type === "activity" ? { allowOther: f.allowOther } : {}),
       ...(f.perActivity ? { perActivity: true, categories: f.categories } : {}),
+      ...(f.activityImage ? { activityImage: true } : {}),
+      ...(f.variable ? { variable: f.variable } : {}),
     })),
   };
 }
@@ -146,10 +155,11 @@ function previewForm(d, meta, topImage, acts) {
       const ext = kind ? (f.accept.length ? f.accept : kind === "image" && d.imageExt.length ? d.imageExt : meta.extensions[kind]) : undefined;
       return {
         key: f.key || f.uid || String(i), type: f.type, label: f.label, help: f.help, placeholder: f.placeholder, required: f.required,
-        options: f.optionsText.split("\n").map((s) => s.trim()).filter(Boolean), min: numOut(f.min), max: numOut(f.max), maxFiles: numOut(f.maxFiles) || 1,
+        options: f.optionsText.split("\n").map((s) => s.trim()).filter(Boolean), min: numOut(f.min), max: numOut(f.max), maxFiles: numOut(f.maxFiles) || 1, minFiles: numOut(f.minFiles),
         accept: ext, maxMb: kind ? Math.min(sizeOut(f.size) || (kind === "image" && sizeOut(d.imageSize)) || meta.maxMb[kind], meta.maxMb[kind]) : undefined,
         showIf: f.showIf && f.showIf.field ? f.showIf : undefined,
         allowOther: f.allowOther, perActivity: f.perActivity || undefined, categories: f.perActivity ? f.categories : undefined,
+        activityImage: f.activityImage || undefined,
       };
     }),
   };
@@ -374,7 +384,7 @@ function FormEditor({ start, kind, meta, onClose, onAuthExpired }) {
   const biweekly = d.kind === "biweekly";
   useEffect(() => {
     if (!biweekly) return;
-    activitiesList().then((r) => setActs({ categories: r.categories, activities: r.activities }))
+    activitiesList().then((r) => setActs({ categories: r.categories, activities: r.activities, variables: r.variables || [] }))
       .catch((err) => { if (err instanceof AuthError) onAuthExpired(); else setMsg({ type: "error", text: `The Activities list couldn't be loaded: ${err.message}` }); });
   }, [biweekly]); // eslint-disable-line react-hooks/exhaustive-deps
   const took = (f) => { setSaved(f); const nd = toDraft(f); setD(nd); setBase(JSON.stringify(toBody(nd))); };
@@ -435,7 +445,7 @@ function FormEditor({ start, kind, meta, onClose, onAuthExpired }) {
       }),
     }));
   };
-  const addF = (type) => { if (!type) return; setD((s) => ({ ...s, fields: [...s.fields, blankField(type)] })); };
+  const addF = (type) => { if (!type) return; if (type === ACT_IMAGE) { addInBlock(type); return; } setD((s) => ({ ...s, fields: [...s.fields, blankField(type)] })); };
   // A question asked for each activity: added at the end of the activity block.
   const addInBlock = (type) => {
     if (!type) return;
@@ -480,8 +490,8 @@ function FormEditor({ start, kind, meta, onClose, onAuthExpired }) {
   // Normal forms: no Activity question. Biweekly: one at most. (A type change can't make one, or undo it.)
   const types = meta.types.filter((t) => !t.biweekly || biweekly);
   const groups = [...new Set(types.map((t) => t.group))];
-  const addTypes = types.map((t) => (t.key === "activity" && hasActivity ? { ...t, off: true } : t));
-  const blockTypes = types.filter((t) => t.key !== "activity");
+  const addTypes = [...types.map((t) => (t.key === "activity" && hasActivity ? { ...t, off: true } : t)), ...(biweekly ? [{ ...ACT_IMAGE_TYPE, off: !hasActivity, why: "add the Activity question first" }] : [])];
+  const blockTypes = [...types.filter((t) => t.key !== "activity"), ...(biweekly ? [ACT_IMAGE_TYPE] : [])];
   const lastOfBlock = blockEnd(d.fields);
   const extChips = (kind, selected, onChange) => (
     <div className="chips">
@@ -614,7 +624,7 @@ function FormEditor({ start, kind, meta, onClose, onAuthExpired }) {
             <label className="field add-q"><span className="field-label">Add a field{biweekly && hasActivity ? " (asked once, not for each activity)" : ""}</span>
               <select value="" onChange={(e) => addF(e.target.value)}>
                 <option value="">Choose a field type…</option>
-                {groups.map((g) => <optgroup key={g} label={g}>{addTypes.filter((t) => t.group === g).map((t) => <option key={t.key} value={t.key} disabled={t.off}>{t.label}{t.off ? " (already on the form)" : ""}</option>)}</optgroup>)}
+                {groups.map((g) => <optgroup key={g} label={g}>{addTypes.filter((t) => t.group === g).map((t) => <option key={t.key} value={t.key} disabled={t.off}>{t.label}{t.off ? ` (${t.why || "already on the form"})` : ""}</option>)}</optgroup>)}
               </select></label>
           </div>
         </div>
@@ -680,10 +690,30 @@ function FormEditor({ start, kind, meta, onClose, onAuthExpired }) {
   );
 }
 
+// Biweekly forms: the question's answer fills a description variable ({people} in an activity's description) in the
+// report: the answer for that activity (a question asked for each activity), else the answer given once.
+function VariableTag({ f, set, variables }) {
+  const list = variables || [];
+  const gone = f.variable && variables && !list.some((v) => v.id === f.variable);
+  return (
+    <label className="field wide q-var"><span className="field-label">Fills the variable (activity descriptions in the report)</span>
+      <select value={f.variable || ""} onChange={(e) => set({ variable: e.target.value })} disabled={!variables}>
+        <option value="">{variables ? "None" : "Loading…"}</option>
+        {list.map((v) => <option key={v.id} value={v.id}>{`{${v.name}}`}{v.fallback ? ` (blank = “${v.fallback}”)` : ""}</option>)}
+        {gone && <option value={f.variable}>(a deleted variable)</option>}
+      </select>
+      <span className="field-hint">{f.variable && !gone
+        ? `In each Jamaat's report, {${(list.find((v) => v.id === f.variable) || {}).name}} in the activity's description is replaced by this answer${f.perActivity ? " (given for that activity)" : ""}; left blank, by the fallback.`
+        : variables && !list.length ? "No variables yet: add them on the Activities page (Description variables)." : "E.g. tag “How many people benefitted?” with {people}."}</span>
+    </label>
+  );
+}
+
 function FieldCard({ f, i, types, groups, meta, locked, all, set, up, down, canUp, canDown, remove, dup, extChips, sizeBox, biweekly, hasActivity, acts, togglePer }) {
   const t = types.find((x) => x.key === f.type) || {};
   const layout = t.layout;
   const isAct = f.type === "activity";
+  const actImg = !!f.activityImage; // Activity Image Upload
   const cats = (acts && acts.categories) || [];
   const catName = (id) => (cats.find((c) => c.id === id) || {}).name || "(category no longer in the master)";
   const toggleCat = (id) => set({ categories: f.categories.includes(id) ? f.categories.filter((x) => x !== id) : [...f.categories, id] });
@@ -691,7 +721,7 @@ function FieldCard({ f, i, types, groups, meta, locked, all, set, up, down, canU
     <div className={`q-card${layout ? " is-layout" : ""}${isAct ? " is-activity" : ""}${f.perActivity ? " is-per" : ""}`}>
       <div className="q-card-top">
         <span className="q-n">{i + 1}</span>
-        {isAct ? <span className="q-type-fixed">Activity question</span> : (
+        {isAct ? <span className="q-type-fixed">Activity question</span> : actImg ? <span className="q-type-fixed">Activity Image Upload</span> : (
           <select value={f.type} disabled={locked} title={locked ? "Already answered: the type can't change" : ""} onChange={(e) => set({ type: e.target.value, ...(["select", "multi_select", "radio", "checkbox"].includes(e.target.value) && !f.optionsText ? { optionsText: "Option 1\nOption 2" } : {}) })}>
             {groups.map((g) => { const list = types.filter((x) => x.group === g && x.key !== "activity"); return list.length ? <optgroup key={g} label={g}>{list.map((x) => <option key={x.key} value={x.key}>{x.label}</option>)}</optgroup> : null; })}
           </select>
@@ -705,8 +735,18 @@ function FieldCard({ f, i, types, groups, meta, locked, all, set, up, down, canU
           <button type="button" className="mini-btn danger" onClick={remove}>Remove</button>
         </span>
       </div>
-      <label className="field wide"><span className="field-label">{f.type === "heading" ? "Heading" : f.type === "paragraph" ? "Title (optional)" : "Question"}</span>
-        <input className="input" value={f.label} maxLength={300} onChange={(e) => set({ label: e.target.value })} /></label>
+      {actImg ? <>
+        <div className="field wide act-img-preview">
+          <span className="field-label">What people see, inside each activity they add</span>
+          <div className="fv-actimg-demo">Please upload <b>{imagesWanted({ minFiles: f.minFiles, maxFiles: f.maxFiles })}</b> for <mark className="fv-actimg-name">&lt;activity name&gt;</mark></div>
+          <span className="field-hint">Repeated for every activity they choose, with that activity's name. The number of images comes from <b>Min photos</b> / <b>Max photos</b> below.</span>
+        </div>
+        <label className="field wide"><span className="field-label">Name in responses and reports</span>
+          <input className="input" value={f.label} maxLength={300} placeholder="Activity images" onChange={(e) => set({ label: e.target.value })} /></label>
+      </> : (
+        <label className="field wide"><span className="field-label">{f.type === "heading" ? "Heading" : f.type === "paragraph" ? "Title (optional)" : "Question"}</span>
+          <input className="input" value={f.label} maxLength={300} onChange={(e) => set({ label: e.target.value })} /></label>
+      )}
       <label className="field wide"><span className="field-label">{f.type === "paragraph" ? "Text" : "Description (optional)"}</span>
         <textarea className="input" rows={f.type === "paragraph" ? 3 : 1} maxLength={2000} value={f.help} onChange={(e) => set({ help: e.target.value })} /></label>
 
@@ -748,8 +788,14 @@ function FieldCard({ f, i, types, groups, meta, locked, all, set, up, down, canU
             <select value={f.max || "5"} onChange={(e) => set({ max: e.target.value })}>{[3, 4, 5, 6, 7, 8, 9, 10].map((n) => <option key={n} value={n}>{n}</option>)}</select></label>
         )}
         {t.upload && <>
-          <label className="field small"><span className="field-label">Files allowed</span>
-            <select value={f.maxFiles || "1"} onChange={(e) => set({ maxFiles: e.target.value })}>{Array.from({ length: 10 }, (_, k) => k + 1).map((n) => <option key={n} value={n}>{n}</option>)}</select></label>
+          <label className="field small"><span className="field-label">{t.upload === "image" ? "Min photos" : "Min files"}</span>
+            <select value={f.minFiles || ""} onChange={(e) => { const v = e.target.value; set(Number(v) > Number(f.maxFiles || 1) ? { minFiles: v, maxFiles: v } : { minFiles: v }); }}>
+              <option value="">No minimum</option>
+              {Array.from({ length: 9 }, (_, k) => k + 2).map((n) => <option key={n} value={n}>{n}</option>)}
+            </select></label>
+          <label className="field small"><span className="field-label">{t.upload === "image" ? "Max photos" : "Max files"}</span>
+            <select value={f.maxFiles || "1"} onChange={(e) => { const v = e.target.value; set(Number(f.minFiles) > Number(v) ? { maxFiles: v, minFiles: Number(v) > 1 ? v : "" } : { maxFiles: v }); }}>{Array.from({ length: 10 }, (_, k) => k + 1).map((n) => <option key={n} value={n}>{n}</option>)}</select></label>
+          <span className="field-hint q-minmax-hint">How many {t.upload === "image" ? "photos" : "files"} people must / may upload. The minimum counts when the question is Required, or when they upload anything.</span>
           <label className="field"><span className="field-label">Size limit per file</span>{sizeBox(f.size, (v) => set({ size: v }), meta.maxMb[t.upload])}</label>
         </>}
       </div>
@@ -760,8 +806,10 @@ function FieldCard({ f, i, types, groups, meta, locked, all, set, up, down, canU
       {!layout && <label className="check"><input type="checkbox" checked={f.required} onChange={(e) => set({ required: e.target.checked })} /> {isAct ? "Required (at least one activity)" : "Required"}</label>}
       {biweekly && hasActivity && !isAct && (
         <div className="q-per">
-          <label className="check"><input type="checkbox" checked={!!f.perActivity} onChange={(e) => togglePer(e.target.checked)} />
-            {" "}Ask for each activity <span className="muted">({f.perActivity ? "untick to ask it once; it moves under the activity questions" : "it moves under the Activity question"})</span></label>
+          {actImg ? <span className="field-hint">Always asked for each activity.</span> : (
+            <label className="check"><input type="checkbox" checked={!!f.perActivity} onChange={(e) => togglePer(e.target.checked)} />
+              {" "}Ask for each activity <span className="muted">({f.perActivity ? "untick to ask it once; it moves under the activity questions" : "it moves under the Activity question"})</span></label>
+          )}
           {f.perActivity && <>
             <span className="field-label">Only for activities of these categories</span>
             <div className="chips">
@@ -777,6 +825,9 @@ function FieldCard({ f, i, types, groups, meta, locked, all, set, up, down, canU
             <span className="field-hint">None ticked = every category. {f.type === "heading" ? "On a heading: the whole section (every question until the next heading) follows it." : "E.g. tick Tibb on “Doctors count”: it is asked only when the activity is a Tibb one."}</span>
           </>}
         </div>
+      )}
+      {biweekly && !isAct && !layout && !t.upload && (
+        <VariableTag f={f} set={set} variables={(acts && acts.variables) || null} />
       )}
       {/* The Activity question too: hidden, it hides its questions asked for each activity with it */}
       <ShowIf f={f} i={i} all={all} set={set} />

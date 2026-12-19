@@ -151,10 +151,11 @@ async function onBehalf(me, sealedJamaat, isTest) {
 
 const publicField = (f) => ({
   key: f.key, type: f.type, label: f.label, help: f.help, placeholder: f.placeholder, required: f.required,
-  options: f.options ? f.options.map((o) => o.label) : undefined, min: f.min, max: f.max, maxFiles: f.maxFiles,
+  options: f.options ? f.options.map((o) => o.label) : undefined, min: f.min, max: f.max, maxFiles: f.maxFiles, minFiles: f.minFiles,
   ...(f.showIf && f.showIf.field ? { showIf: { field: f.showIf.field, values: f.showIf.values } } : {}),
   ...(f.type === "activity" ? { allowOther: f.allowOther !== false } : {}),
   ...(f.perActivity ? { perActivity: true, categories: (f.categories || []).map(A.pubCat) } : {}),
+  ...(f.activityImage ? { activityImage: true } : {}),
 });
 /** acts = A.context(...) for a Biweekly form: its Activity question lists them. */
 function publicForm(f, acts) {

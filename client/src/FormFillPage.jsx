@@ -26,6 +26,9 @@ function problemOf(f, v) {
     if (f.min != null && n < f.min) return `Write at least ${f.min} characters (now ${n}).`;
     if (f.max != null && n > f.max) return `Write at most ${f.max} characters (now ${n}).`;
   }
+  if (UPLOADS.includes(f.type) && f.minFiles && Array.isArray(v) && v.length < f.minFiles) {
+    return `Upload at least ${f.minFiles} ${f.type === "image" ? "photos" : "files"} (now ${v.length}).`;
+  }
   if (f.type === "number") {
     const n = Number(v);
     if (!Number.isFinite(n)) return "Enter a number.";
