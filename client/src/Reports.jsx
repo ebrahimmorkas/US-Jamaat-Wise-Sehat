@@ -6,13 +6,17 @@ import { ImageIcon, ReportIcon, FormIcon } from "./components/Icons";
 import {
   AuthError, isServerStarting, reportFormats, reportFormatAdd, reportFormatSave, reportFormatReplace, reportFormatDelete,
   reportFormatFile, reportFormatSample, reportForms, reportPhotos, reportSetCount, reportPick, reportPhotoFile, reportHeading, reportDescription, reportPhotoAdd, reportPhotoDelete,
-  reportGenerate, reportJob, reportJobFile, reportHistory, reportArrange, reportHeadingLayout, reportFormatDesign,
+  reportGenerate, reportJob, reportJobFile, reportHistory, reportArrange, reportHeadingLayout, reportFormatDesign, reportScope,
+  reportSettings, reportSettingsSave, reportFontUpload, reportFontReset,
 } from "./lib/api";
 import { pdfPageImage } from "./lib/pdfImage";
 import { lower, plural } from "./lib/helpers";
 
 // Reports (PDF) made from the photos Jamaat Coordinators uploaded in a form.
-//   Generate:       pick the form and the format -> photo report + list of Jamaats not filled (a JC gets only
+//   Generate:       pick the form and the format (and, if wanted, only some Jamiats / Jamaats and / or only the
+//                   activities of some categories: they work together) and the order -> photo report. In a
+//                   Biweekly form each activity of a Jamaat is a place of its own (its photos, category and
+//                   description: the activity's description with its variables filled from the answers). + list of Jamaats not filled (a JC gets only
 //                   their Jamaats; Media gets no "not filled" list). Reports made earlier are listed to make again.
 //                   Super Admin / Media first get "Arrange photos": each Jamaat's place as it will print (each
 //                   photo fills its box, like Canva): swap photos, drag / zoom a photo, drag / resize its texts
@@ -21,18 +25,22 @@ import { lower, plural } from "./lib/helpers";
 //                   report's title and date and each Jamaat's description (Lisan ud Dawat in the Al-Kanz font, or
 //                   English); photos can be added and deleted. Everything saves by itself (no Save buttons).
 //   Formats:        Super Admin / Media upload the one-page PDF: "Image" boxes, "Jamiat" and "Jamaat" words
-//                   (+ optional "Title", "Date" and a box with "Description").
+//                   (+ optional "Title", "Date", "Category" and a box with "Description").
+//   Report settings: Super Admin / Media: the Lisan ud Dawat font of the reports (uploaded; else the built-in
+//                   Al-Kanz) and the letter sizes of the Jamaat names and descriptions (else as in the format).
 
 export const MEDIA_NAV = [
   { to: "/media/photos", label: "Choose photos", icon: <ImageIcon /> },
   { to: "/media/reports", label: "Reports", icon: <ReportIcon /> },
   { to: "/media/formats", label: "Formats", icon: <FormIcon /> },
+  { to: "/media/report-settings", label: "Report settings", icon: <FormIcon /> },
 ];
 
-const TAB_LABEL = { generate: "Generate report", photos: "Choose photos", formats: "Formats" };
+const TAB_LABEL = { generate: "Generate report", photos: "Choose photos", formats: "Formats", settings: "Report settings" };
 const SUB = {
   generate: "Choose a form and a format, then Generate: the format's page is repeated with each Jamaat's name and photos (Jamiat, then Jamaat A–Z). You also get a separate list of the Jamaats that haven't filled the form.",
   photos: "Type the report's title and date, then choose which photos of each Jamaat go in the report and write its description. First type how many photos each Jamaat gets; a Jamaat you don't choose for gets its first photos. Everything is saved as you go.",
+  settings: "The font and letter sizes of the reports. Changes are used for every report made after saving (and in Arrange photos and Sample PDF).",
   formats: "Upload the report's page as a one-page PDF: borders, background, a box with the word Image where each photo goes, and the words Jamiat and Jamaat where the names go. The page is repeated to make the report.",
 };
 const SUB_MEDIA = "Choose a form and a format, then Generate: the format's page is repeated with each Jamaat's name and photos (Jamiat, then Jamaat A–Z).";
@@ -41,7 +49,7 @@ const sizeText = (b) => (b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Ma
 
 export default function Reports({ embedded, nav, page, only, user, onSignOut, onAuthExpired, theme, onToggleTheme }) {
   const role = user ? user.role : "superadmin";
-  const tabs = only ? [only] : ["generate", ...(role === "superadmin" || role === "media" ? ["photos"] : []), ...(role === "superadmin" || role === "media" ? ["formats"] : [])];
+  const tabs = only ? [only] : ["generate", ...(role === "superadmin" || role === "media" ? ["photos"] : []), ...(role === "superadmin" || role === "media" ? ["formats", "settings"] : [])];
   const [tab, setTab] = useState(tabs[0]);
   const [msg, setMsg] = useState(null);
   const fail = useCallback((err) => {
@@ -84,6 +92,7 @@ export default function Reports({ embedded, nav, page, only, user, onSignOut, on
         {tab === "generate" && <Generate forms={forms} formats={formats} role={role} fail={fail} />}
         {tab === "photos" && <ChoosePhotos forms={forms} fail={fail} setMsg={setMsg} onCount={load} />}
         {tab === "formats" && <Formats formats={formats} reload={reloadFormats} maxMb={maxMb} fail={fail} setMsg={setMsg} />}
+        {tab === "settings" && <ReportSettings fail={fail} setMsg={setMsg} />}
       </>}
     </div>
   );
@@ -110,7 +119,15 @@ function Generate({ forms, formats, role, fail }) {
   const running = job && (job.status === "queued" || job.status === "running");
   const fmt = formats.find((f) => f.id === format);
   const fm = forms.find((f) => f.code === form);
-  const defaultName = fm ? `${fm.title} – Report – ${new Date().toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}` : "";
+  // which Jamaats: every one, or only some (chosen in the list below, or those of a report made earlier)
+  const [scope, setScope] = useState(null); // { jamiats: [{ id, name, jamaats: [{ id, name }] }] }
+  const [pick, setPick] = useState(PICK_ALL);
+  const [cats, setCats] = useState([]); // categories ticked (ids); none = every photo
+  const [order, setOrder] = useState("jamiat"); // "jamiat" | "category"
+  const only = onlyOf(pick, cats);
+  const someNone = !pick.all && !onlyOf(pick, []); // "only some" with no Jamiat / Jamaat chosen
+  const short = [pickShort(pick, scope), catShort(cats, scope)].filter(Boolean).join(" – ");
+  const defaultName = fm ? `${fm.title}${short ? ` – ${short}` : ""} – Report – ${new Date().toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}` : "";
   const fileName = typed ? name : defaultName;
   const media = role === "media";
   const arranger = role === "superadmin" || media; // gets Arrange photos before the report is made
@@ -122,6 +139,9 @@ function Generate({ forms, formats, role, fail }) {
   failRef.current = fail;
   const loadHistory = useCallback(() => reportHistory().then((r) => setHistory(r.reports)).catch((e) => failRef.current(e)), []);
   useEffect(() => { loadHistory(); }, [loadHistory]);
+  useEffect(() => { reportScope().then(setScope).catch((e) => failRef.current(e)); }, []);
+  const changePick = (p) => { setPick(p); setJob(null); setArranging(false); };
+  const changeCats = (c) => { setCats(c); setJob(null); setArranging(false); };
 
   useEffect(() => {
     if (!running) return undefined;
@@ -129,11 +149,11 @@ function Generate({ forms, formats, role, fail }) {
     return () => clearTimeout(t);
   }, [job, running, fail, loadHistory]);
 
-  const run = async (f, fm, n) => {
+  const run = async (f, fm, n, o, ord) => {
     setBusy(true);
-    try { setJob((await reportGenerate(f, fm, n)).job); } catch (e) { fail(e); } finally { setBusy(false); }
+    try { setJob((await reportGenerate(f, fm, n, o, ord)).job); } catch (e) { fail(e); } finally { setBusy(false); }
   };
-  const start = () => { setArranging(false); run(form, format, fileName.trim() || defaultName); };
+  const start = () => { setArranging(false); run(form, format, fileName.trim() || defaultName, only, order); };
   const onGenerate = () => { if (arranger) { setJob(null); setArranging(true); } else start(); };
   const save = async (which, id = job.id) => { try { await reportJobFile(id, which); } catch (e) { fail(e); } };
   // the same report again: same form, format and file name
@@ -144,9 +164,18 @@ function Generate({ forms, formats, role, fail }) {
     setForm(h.form); setFormat(same.length === 1 ? same[0].id : h.format);
     setExtraFmt(same.length === 1 ? null : { id: h.format, name: h.formatName });
     setTyped(!!h.name); setName(h.name);
+    // the same Jamiats / Jamaats (their ids on this page differ: kept as they came with the report)
+    const jm = h.onlyJamiats.length || h.onlyJamaats.length ? { jamiats: h.onlyJamiats, jamaats: h.onlyJamaats } : null;
+    const p = jm ? { all: false, jamiats: [], jamaats: [], earlier: { ...jm, label: h.onlyJamaatLabel } } : PICK_ALL;
+    setPick(p);
+    // the categories by name (a category that no longer exists is left out)
+    const c = scope ? scope.categories.filter((x) => h.onlyCategories.includes(x.name)).map((x) => x.id) : [];
+    setCats(c);
     const f = forms.find((x) => x.code === h.form);
-    const dflt = f ? `${f.title} – Report – ${new Date().toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}` : "";
-    run(h.form, h.format, h.name || dflt);
+    const short2 = [pickShort(p, scope), catShort(c, scope)].filter(Boolean).join(" – ");
+    const dflt = f ? `${f.title}${short2 ? ` – ${short2}` : ""} – Report – ${new Date().toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}` : "";
+    setOrder(h.order || "jamiat");
+    run(h.form, h.format, h.name || dflt, onlyOf(p, c), h.order || "jamiat");
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
@@ -167,10 +196,19 @@ function Generate({ forms, formats, role, fail }) {
             {extraFmt && extraFmt.id === format && <option value={extraFmt.id}>{extraFmt.name}</option>}
           </select>
         </label>
-        <button type="button" className="btn btn-primary rp-go" disabled={!form || !format || running || busy || arranging} onClick={onGenerate}>
+        <button type="button" className="btn btn-primary rp-go" disabled={!form || !format || running || busy || arranging || someNone} onClick={onGenerate}>
           {busy || running ? "Generating…" : "Generate"}
         </button>
       </div>
+      <JamaatPicker scope={scope} pick={pick} onPick={changePick} disabled={running || busy || arranging} jc={role === "jc"} />
+      <CategoryPicker scope={scope} cats={cats} onCats={changeCats} disabled={running || busy || arranging} />
+      <label className="field rp-scope rp-order"><span className="field-label">Order</span>
+        <select className="input" value={order} disabled={running || busy || arranging} onChange={(e) => { setOrder(e.target.value); setJob(null); setArranging(false); }}>
+          <option value="jamiat">By Jamiat: Jamiat, Jamaat (each Jamaat's activities by category)</option>
+          <option value="category">By category: {scope && scope.categories.length ? scope.categories.map((c) => c.name).join(", ") : "Tibb, Riyadah…"}, then Jamiat and Jamaat</option>
+        </select>
+        <span className="field-hint">In a Biweekly form each activity a Jamaat added is a place of its own (its photos, category and description), so a Jamaat with 3 activities is in the report 3 times.</span>
+      </label>
       {fm && (
         <label className="field rp-name"><span className="field-label">Report file name</span>
           <span className="rp-name-row">
@@ -185,9 +223,9 @@ function Generate({ forms, formats, role, fail }) {
       {fmt && (role === "superadmin" || media) && missingWords(fmt).length > 0 && (
         <p className="field-hint rp-warn">This format has no {missingWords(fmt).join(", ")}, so the {missingWords(fmt).map((w) => w.toLowerCase()).join(" / ")} typed on Choose photos {missingWords(fmt).length === 1 ? "is" : "are"} not printed. To print {missingWords(fmt).length === 1 ? "it" : "them"}, type the word{missingWords(fmt).length === 1 ? "" : "s"} {missingWords(fmt).join(", ")} in the format PDF and upload it again (Formats, Replace PDF).</p>
       )}
-      {role === "jc" && <p className="field-hint">Only your Jamaats are in the report.</p>}
+      {role === "jc" && pick.all && <p className="field-hint">Only your Jamaats are in the report.</p>}
 
-      {arranging && fmt && <ArrangePhotos key={`${form}-${format}`} code={form} fmt={fmt} fail={fail} onMake={start} onBack={() => setArranging(false)} />}
+      {arranging && fmt && <ArrangePhotos key={`${form}-${format}-${order}-${JSON.stringify(only)}`} code={form} fmt={fmt} only={only} order={order} fail={fail} onMake={start} onBack={() => setArranging(false)} />}
 
       {job && (
         <div className={`rp-job rp-job-${job.status}`} aria-live="polite">
@@ -200,8 +238,9 @@ function Generate({ forms, formats, role, fail }) {
           {job.status === "failed" && <Notice type="error" text={job.error} />}
           {job.status === "done" && <>
             <div className="rp-done-title">Report ready: {job.form}</div>
+            {job.only && <p className="field-hint rp-only">For: {job.only}</p>}
             <ul className="rp-facts">
-              <li>{plural(job.jamaats, "Jamaat")} · {plural(job.photos, "photo")}{job.files.photos ? ` · ${plural(job.files.photos.pages, "page")}` : ""}</li>
+              <li>{plural(job.jamaats, "Jamaat")}{job.places > job.jamaats ? ` (${plural(job.places, "activity", "activities")})` : ""} · {plural(job.photos, "photo")}{job.files.photos ? ` · ${plural(job.files.photos.pages, "page")}` : ""}</li>
               {job.notFilled != null && <li>{plural(job.notFilled, "Jamaat")} not filled{job.noPhoto ? ` · ${plural(job.noPhoto, "Jamaat")} filled without a photo` : ""}</li>}
               {job.failed > 0 && <li className="rp-warn">{plural(job.failed, "photo")} couldn't be loaded and {job.failed === 1 ? "was" : "were"} left out. Generate again to retry.</li>}
             </ul>
@@ -226,7 +265,8 @@ function Generate({ forms, formats, role, fail }) {
                 <li key={h.id} className="rp-hist-item">
                   <div className="rp-hist-main">
                     <b className="rp-hist-name">{h.fileName || `${h.formTitle} (no photos)`}</b>
-                    <span className="rp-hist-meta">{h.formTitle} · {h.formatName} · {fmtAt(h.at)}{h.pages ? ` · ${plural(h.pages, "page")}` : ""}{h.by ? ` · by ${h.by}` : ""}</span>
+                    {h.only && <span className="rp-hist-meta rp-only">For: {h.only}</span>}
+                    <span className="rp-hist-meta">{h.formTitle} · {h.formatName}{h.order === "category" ? " · by category" : ""} · {fmtAt(h.at)}{h.pages ? ` · ${plural(h.pages, "page")}` : ""}{h.by ? ` · by ${h.by}` : ""}</span>
                     {!ok && <span className="rp-hist-meta rp-warn">{!h.form ? "The form isn't available any more." : "The format was deleted."}</span>}
                   </div>
                   <div className="rp-hist-act">
@@ -243,6 +283,132 @@ function Generate({ forms, formats, role, fail }) {
     </section>
   );
 }
+// ---------- Which Jamiats / Jamaats (Generate) ----------
+// pick: all = every Jamaat; else jamiats = whole Jamiats (ids), jamaats = single Jamaats (ids, outside those
+// Jamiats); earlier = the Jamiats / Jamaats of a report made earlier ({ jamiats, jamaats, label }: "Generate again").
+const PICK_ALL = { all: true, jamiats: [], jamaats: [], earlier: null };
+// with the categories ticked (ids): what is sent to the server (null = every Jamaat, every photo)
+function onlyOf(p, cats) {
+  const jm = p.all ? null : p.earlier ? { jamiats: p.earlier.jamiats, jamaats: p.earlier.jamaats } : p.jamiats.length || p.jamaats.length ? { jamiats: p.jamiats, jamaats: p.jamaats } : null;
+  if (!jm && !cats.length) return null;
+  return { jamiats: jm ? jm.jamiats : [], jamaats: jm ? jm.jamaats : [], categories: cats };
+}
+const catShort = (cats, scope) => (scope && cats.length === 1 ? (scope.categories.find((c) => c.id === cats[0]) || {}).name || "" : "");
+
+// Only the photos of some activity categories (works with the Jamiats / Jamaats chosen above).
+function CategoryPicker({ scope, cats, onCats, disabled }) {
+  if (!scope || !scope.categories || !scope.categories.length) return null;
+  const toggle = (id) => onCats(cats.includes(id) ? cats.filter((x) => x !== id) : [...cats, id]);
+  return (
+    <div className="rp-scope">
+      <span className="field-label">Categories</span>
+      <div className="rp-scope-mode">
+        <label><input type="checkbox" checked={!cats.length} disabled={disabled || !cats.length} onChange={() => onCats([])} /> All categories</label>
+        {scope.categories.map((c) => (
+          <label key={c.id}><input type="checkbox" checked={cats.includes(c.id)} disabled={disabled} onChange={() => toggle(c.id)} /> {c.name}</label>
+        ))}
+      </div>
+      {cats.length > 0 && <p className="field-hint">Only the activities of {cats.length === 1 ? "this category" : "these categories"} go in the report. A Jamaat with no such activity is left out.</p>}
+    </div>
+  );
+}
+const chosenNames = (p, scope) => {
+  if (p.all || p.earlier || !scope) return null;
+  const whole = scope.jamiats.filter((jt) => p.jamiats.includes(jt.id));
+  const single = scope.jamiats.flatMap((jt) => jt.jamaats.filter((jm) => p.jamaats.includes(jm.id)).map((jm) => ({ ...jm, jamiat: jt.name })));
+  return { whole, single, count: whole.reduce((n, jt) => n + jt.jamaats.length, 0) + single.length };
+};
+// added to the default file name when the report is for one Jamiat or one Jamaat
+function pickShort(p, scope) {
+  if (p.all) return "";
+  if (p.earlier) return p.earlier.label.includes(",") ? "" : p.earlier.label;
+  const c = chosenNames(p, scope);
+  return c && c.whole.length + c.single.length === 1 ? (c.whole[0] || c.single[0]).name : "";
+}
+
+function JamaatPicker({ scope, pick, onPick, disabled, jc }) {
+  const [q, setQ] = useState("");
+  const [open, setOpen] = useState(() => new Set()); // Jamiats whose Jamaats are shown
+  const c = chosenNames(pick, scope);
+  const setSome = (jamiats, jamaats) => onPick({ all: false, jamiats, jamaats, earlier: null });
+  const toggleJamiat = (jt) => {
+    if (pick.jamiats.includes(jt.id)) setSome(pick.jamiats.filter((x) => x !== jt.id), pick.jamaats);
+    else setSome([...pick.jamiats, jt.id], pick.jamaats.filter((x) => !jt.jamaats.some((jm) => jm.id === x))); // the whole Jamiat
+  };
+  const toggleJamaat = (jt, jm) => {
+    if (pick.jamiats.includes(jt.id)) { // the whole Jamiat was chosen: now all its Jamaats but this one
+      setSome(pick.jamiats.filter((x) => x !== jt.id), [...pick.jamaats, ...jt.jamaats.filter((x) => x.id !== jm.id).map((x) => x.id)]);
+      return;
+    }
+    const on = pick.jamaats.includes(jm.id);
+    const next = on ? pick.jamaats.filter((x) => x !== jm.id) : [...pick.jamaats, jm.id];
+    // every Jamaat of the Jamiat ticked one by one = the whole Jamiat
+    if (!on && jt.jamaats.every((x) => next.includes(x.id))) setSome([...pick.jamiats, jt.id], next.filter((x) => !jt.jamaats.some((y) => y.id === x)));
+    else setSome(pick.jamiats, next);
+  };
+  const flip = (id) => setOpen((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+
+  const ql = lower(q.trim());
+  const list = !scope ? [] : scope.jamiats.map((jt) => {
+    const hit = !ql || lower(jt.name).includes(ql);
+    const jms = hit ? jt.jamaats : jt.jamaats.filter((jm) => lower(jm.name).includes(ql));
+    return { jt, jms, show: hit || jms.length > 0, openNow: open.has(jt.id) || (!!ql && !hit) };
+  }).filter((x) => x.show);
+
+  return (
+    <div className="rp-scope">
+      <span className="field-label">Jamaats in the report</span>
+      <div className="rp-scope-mode" role="radiogroup" aria-label="Jamaats in the report">
+        <label><input type="radio" name="rp-scope" checked={pick.all} disabled={disabled} onChange={() => onPick(PICK_ALL)} /> {jc ? "All my Jamaats" : "All Jamaats"}</label>
+        <label><input type="radio" name="rp-scope" checked={!pick.all} disabled={disabled || !scope} onChange={() => onPick({ ...PICK_ALL, all: false })} /> Only some Jamiats or Jamaats</label>
+      </div>
+      {!pick.all && pick.earlier && (
+        <div className="rp-scope-sum">
+          <span>For: <b>{pick.earlier.label}</b> (as in the report made earlier)</span>
+          <button type="button" className="linklike" disabled={disabled} onClick={() => onPick({ ...PICK_ALL, all: false })}>Choose again</button>
+        </div>
+      )}
+      {!pick.all && !pick.earlier && (!scope ? <p className="field-hint">Loading Jamiats…</p> : <>
+        <p className="field-hint">Tick a Jamiat to put all its Jamaats in the report, or open it (▸) to tick only some of its Jamaats. The report keeps the usual order (Jamiat, then Jamaat A–Z).</p>
+        <div className="rp-scope-tools">
+          <input className="input" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search Jamiat or Jamaat" aria-label="Search Jamiat or Jamaat" disabled={disabled} />
+          {c && c.count > 0 && <button type="button" className="btn btn-ghost btn-sm" disabled={disabled} onClick={() => setSome([], [])}>Clear</button>}
+        </div>
+        <ul className="rp-scope-list">
+          {list.map(({ jt, jms, openNow }) => {
+            const whole = pick.jamiats.includes(jt.id);
+            const some = !whole && jt.jamaats.filter((jm) => pick.jamaats.includes(jm.id)).length;
+            return (
+              <li key={jt.id} className="rp-scope-jt">
+                <div className="rp-scope-row">
+                  <button type="button" className="rp-scope-open" onClick={() => flip(jt.id)} aria-expanded={openNow} aria-label={`${openNow ? "Hide" : "Show"} the Jamaats of ${jt.name}`}>{openNow ? "▾" : "▸"}</button>
+                  <label>
+                    <input type="checkbox" checked={whole} disabled={disabled} ref={(el) => { if (el) el.indeterminate = !!some; }} onChange={() => toggleJamiat(jt)} />
+                    <b>{jt.name}</b> <span className="rp-jt">{whole ? `all ${plural(jt.jamaats.length, "Jamaat")}` : some ? `${some} of ${jt.jamaats.length} Jamaats` : plural(jt.jamaats.length, "Jamaat")}</span>
+                  </label>
+                </div>
+                {openNow && (
+                  <ul className="rp-scope-jms">
+                    {jms.map((jm) => (
+                      <li key={jm.id}><label>
+                        <input type="checkbox" checked={whole || pick.jamaats.includes(jm.id)} disabled={disabled} onChange={() => toggleJamaat(jt, jm)} /> {jm.name}
+                      </label></li>
+                    ))}
+                  </ul>
+                )}
+              </li>
+            );
+          })}
+          {!list.length && <li className="field-hint">{scope.jamiats.length ? "No Jamiat or Jamaat matches." : "No Jamaat to choose."}</li>}
+        </ul>
+        <p className={`field-hint${c && c.count ? "" : " rp-warn"}`}>
+          {c && c.count ? `Chosen: ${[c.whole.length && plural(c.whole.length, "whole Jamiat"), c.single.length && plural(c.single.length, "Jamaat")].filter(Boolean).join(" and ")} — ${plural(c.count, "Jamaat")} in all. Jamaats that haven't filled the form are left out of the report (they are on the “not filled” list).` : "Tick at least one Jamiat or Jamaat."}
+        </p>
+      </>)}
+    </div>
+  );
+}
+
 // ---------- Arrange photos (Generate, Super Admin / Media) ----------
 // Each Jamaat in report order (as on the pages), drawn as its place in the format: photos (each filling its box)
 // and its texts (name, Jamiat name, description) where the report puts them. Everything can be arranged: drag a
@@ -252,9 +418,9 @@ function Generate({ forms, formats, role, fail }) {
 const ARRANGE_PAGE = 20;
 const flushers = new Set(); // each card's "save now" (before the report is made)
 const ZOOM_MAX = 4;
-const TEXT_LABEL = { jamaat: "Name", jamiat: "Jamiat", description: "Description", title: "Title", date: "Date" };
+const TEXT_LABEL = { jamaat: "Name", jamiat: "Jamiat", description: "Description", category: "Category", title: "Title", date: "Date" };
 
-function ArrangePhotos({ code, fmt, fail, onMake, onBack }) {
+function ArrangePhotos({ code, fmt, only, order, fail, onMake, onBack }) {
   const [view, setView] = useState(null);
   const [jamiat, setJamiat] = useState("");
   const [q, setQ] = useState("");
@@ -263,8 +429,8 @@ function ArrangePhotos({ code, fmt, fail, onMake, onBack }) {
   const failRef = useRef(fail);
   failRef.current = fail;
   useEffect(() => {
-    reportArrange(code, fmt.id).then(setView).catch((e) => failRef.current(e));
-  }, [code, fmt.id]);
+    reportArrange(code, fmt.id, only, order).then(setView).catch((e) => failRef.current(e));
+  }, [code, fmt.id]); // eslint-disable-line react-hooks/exhaustive-deps -- `only` is part of the key (new component)
   // the format's page (without the placeholder words), drawn behind the photos and texts: as it will print
   const [design, setDesign] = useState(null); // data URL | "" (couldn't be drawn: shown without it)
   useEffect(() => {
@@ -283,7 +449,7 @@ function ArrangePhotos({ code, fmt, fail, onMake, onBack }) {
       .filter((x) => x.j.chosen.some((i) => i >= 0));
   }, [view]);
   const jamiats = useMemo(() => [...new Set(list.map((x) => x.j.jamiat))], [list]);
-  const shown = list.filter((x) => (!jamiat || x.j.jamiat === jamiat) && (!q || lower(x.j.name).includes(lower(q))));
+  const shown = list.filter((x) => (!jamiat || x.j.jamiat === jamiat) && (!q || lower(x.j.name).includes(lower(q)) || lower(x.j.activity || "").includes(lower(q))));
   const hasHeading = view && (view.heading.title.length > 0 || view.heading.date.length > 0);
 
   const make = async () => {
@@ -299,7 +465,7 @@ function ArrangePhotos({ code, fmt, fail, onMake, onBack }) {
       <div className="rp-arr-head">
         <div>
           <h2>Arrange photos</h2>
-          <p className="field-hint">Each Jamaat is shown as it will be in the report. <b>Photos:</b> drag to choose the part that shows, <b>Zoom</b>, and <b>◀ ▶</b> to swap. <b>Texts</b> (name, Jamiat, description, title, date): drag to move, and use their <b>Size</b> slider. <b>Reset</b> puts it back. Changes are saved by themselves and kept for this form.</p>
+          <p className="field-hint">Each Jamaat is shown as it will be in the report. <b>Photos:</b> drag to choose the part that shows, <b>Zoom</b>, and <b>◀ ▶</b> to swap. <b>Texts</b> (name, Jamiat, description, category, title, date): drag to move, and use their <b>Size</b> slider. <b>Reset</b> puts it back. Changes are saved by themselves and kept for this form.</p>
         </div>
         <div className="rp-arr-act">
           <button type="button" className="btn btn-ghost" onClick={onBack} disabled={making}>Back</button>
@@ -377,12 +543,12 @@ function ArrangeHeading({ code, heading, bg, fail }) {
 
 function ArrangeJamaat({ j, texts, page, place, bg, code, fail }) {
   const start = useMemo(() => j.chosen.map((i, k) => ({ i, crop: crop0(j.crops && j.crops[k]) })).filter((x) => x.i >= 0), [j]);
-  const startAdj = useMemo(() => ({ jamaat: adj0(j.adjust && j.adjust.jamaat), jamiat: adj0(j.adjust && j.adjust.jamiat), description: adj0(j.adjust && j.adjust.description) }), [j]);
+  const startAdj = useMemo(() => ({ jamaat: adj0(j.adjust && j.adjust.jamaat), jamiat: adj0(j.adjust && j.adjust.jamiat), description: adj0(j.adjust && j.adjust.description), category: adj0(j.adjust && j.adjust.category) }), [j]);
   const [items, setItems] = useState(start); // [{ i: photo index, crop }] in box order
   const [adj, setAdj] = useState(startAdj);
   const keyOfAll = (list, ad) => ({
     photos: list.map((x) => ({ id: j.photos[x.i].id, crop: cropKey(x.crop) })),
-    texts: { jamaat: adjKey(ad.jamaat), jamiat: adjKey(ad.jamiat), description: adjKey(ad.description) },
+    texts: { jamaat: adjKey(ad.jamaat), jamiat: adjKey(ad.jamiat), description: adjKey(ad.description), category: adjKey(ad.category) },
   });
   const a = useAutoSave(keyOfAll(items, adj), keyOfAll(start, startAdj),
     (v) => reportPick(code, j.id, v.photos.map((x) => x.id), v.photos.map((x) => x.crop), v.texts), fail, 700);
@@ -403,13 +569,23 @@ function ArrangeJamaat({ j, texts, page, place, bg, code, fail }) {
 
   const setCrop = (n, crop) => setItems((list) => list.map((x, m) => (m === n ? { ...x, crop } : x)));
   const swap = (n, m) => setItems((list) => { const out = [...list]; [out[n], out[m]] = [out[m], out[n]]; return out; }); // a photo keeps its crop
-  const kinds = ["jamaat", "jamiat", "description"].filter((x) => (texts[x] || []).length);
+  // categories: a word for one box shows the category of the photo now in that box (moved with it when the photos
+  // are centred); a word for all shows the categories of the chosen photos
+  const cats = (texts.category || []).map((c) => {
+    if (c.image == null) return c.all;
+    if (c.image >= k) return null;
+    const v = c.by[j.photos[items[c.image].i].category || ""];
+    const dx = boxes[c.image].x - boxesAll[c.image].x, dy = boxes[c.image].y - boxesAll[c.image].y;
+    return v && (dx || dy) ? { ...v, anchor: [v.anchor[0] + dx, v.anchor[1] + dy], lines: v.lines.map((l) => ({ ...l, x: l.x + dx, base: l.base + dy })) } : v;
+  }).filter(Boolean);
+  const shownTexts = { ...texts, category: cats };
+  const kinds = ["jamaat", "jamiat", "description", "category"].filter((x) => (shownTexts[x] || []).length);
   const setText = (kind, v) => setAdj((x) => ({ ...x, [kind]: v }));
 
   return (
     <section className="rp-arr-jm">
       <div className="rp-jm-head">
-        <div><b>{j.name}</b><span className="rp-jt">{j.jamiat}</span><span className="rp-jt">· page {page}</span></div>
+        <div><b>{j.name}</b><span className="rp-jt">{j.jamiat}</span>{j.activity && <span className="rp-jt rp-act">· {j.activity}{j.category ? ` (${j.category})` : ""}</span>}<span className="rp-jt">· page {page}</span></div>
         <SaveState a={a} idle=" " />
       </div>
       <div className="rp-arr-scroll">
@@ -418,7 +594,7 @@ function ArrangeJamaat({ j, texts, page, place, bg, code, fail }) {
             <Frame key={`${n}-${items[n].i}`} b={b} scale={scale} photo={j.photos[items[n].i]} crop={items[n].crop} onCrop={(c) => setCrop(n, c)} n={n} />
           ))}
           <TextLayer w={place.w} h={place.h} oy={0} scale={scale} frames={bg ? [] : place.frames} plain={!!bg}
-            items={kinds.flatMap((kd) => texts[kd].map((v, i) => ({ k: kd, i, v })))} adj={adj} onAdj={setText} />
+            items={kinds.flatMap((kd) => shownTexts[kd].map((v, i) => ({ k: kd, i, v })))} adj={adj} onAdj={setText} />
         </div>
       </div>
       <div className="rp-arr-tools">
@@ -561,7 +737,7 @@ function Frame({ b, scale, photo, crop, onCrop, n }) {
     onCrop(fromPlace(at.left + dx, at.top + dy, at.w, at.h));
   };
   return (
-    <div className="rp-arr-frame" style={{ left: b.x * scale, top: b.y * scale, width: bw, height: bh }} tabIndex={0} role="img"
+    <div className="rp-arr-frame" style={{ left: b.x * scale, top: b.y * scale, width: bw, height: bh, ...(b.r ? { borderRadius: b.r * scale } : {}) }} tabIndex={0} role="img"
       aria-label={`Photo ${n + 1} (${photo.name}): drag it, or use the arrow keys, to choose the part that shows`}
       onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onKeyDown={key}>
       <img src={photo.view || photo.url} alt="" draggable={false} onLoad={(e) => setNat({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })}
@@ -682,7 +858,7 @@ function ChoosePhotos({ forms, fail, setMsg, onCount }) {
 
   const jamiats = useMemo(() => (data ? [...new Set(data.jamaats.map((j) => j.jamiat))] : []), [data]);
   const shown = useMemo(() => (!data ? [] : data.jamaats.filter((j) =>
-    (!jamiat || j.jamiat === jamiat) && (!q || lower(j.name).includes(lower(q)))
+    (!jamiat || j.jamiat === jamiat) && (!q || lower(j.name).includes(lower(q)) || lower(j.activity || "").includes(lower(q)))
     && (!show || (show === "chosen" ? j.picked : !j.picked)))), [data, jamiat, q, show]);
 
   if (!forms.length) return <div className="panel em-loading">No form with a photo question has been published yet.</div>;
@@ -704,7 +880,7 @@ function ChoosePhotos({ forms, fail, setMsg, onCount }) {
       {data && (
         <>
           <p className="rp-meta">
-            {plural(data.jamaats.length, "Jamaat")} filled the form · {data.jamaats.filter((j) => j.picked).length} chosen by Media{data.notFilled != null ? ` · ${plural(data.notFilled, "Jamaat")} not filled` : ""}
+            {plural(data.filledJamaats != null ? data.filledJamaats : data.jamaats.length, "Jamaat")} filled the form{data.jamaats.some((j) => j.activity) ? ` · ${plural(data.jamaats.filter((j) => j.activity).length, "activity", "activities")}` : ""} · {data.jamaats.filter((j) => j.picked).length} chosen by Media{data.notFilled != null ? ` · ${plural(data.notFilled, "Jamaat")} not filled` : ""}
           </p>
           {data.jamaats.length > 0 && (
             <div className="rp-filters">
@@ -712,7 +888,7 @@ function ChoosePhotos({ forms, fail, setMsg, onCount }) {
                 <option value="">All Jamiats</option>
                 {jamiats.map((j) => <option key={j} value={j}>{j}</option>)}
               </select>
-              <input className="input" value={q} onChange={(e) => { setQ(e.target.value); setLimit(PAGE); }} placeholder="Search Jamaat" aria-label="Search Jamaat" />
+              <input className="input" value={q} onChange={(e) => { setQ(e.target.value); setLimit(PAGE); }} placeholder="Search Jamaat or activity" aria-label="Search Jamaat or activity" />
               <select className="input" value={show} onChange={(e) => { setShow(e.target.value); setLimit(PAGE); }} aria-label="Show">
                 <option value="">All</option>
                 <option value="todo">Not chosen yet</option>
@@ -769,16 +945,20 @@ function ReportHeading({ code, form, fail }) {
 }
 
 // A Jamaat's description: printed in its "Description" box in the report.
+// An activity's place: empty = the activity's own description, its variables filled from the answers (shown here).
 function JamaatDescription({ j, code, fail }) {
   const first = { text: j.description || "", lang: j.descriptionLang || "lud" };
   const [d, setD] = useState(first);
   const a = useAutoSave(d, first, (v) => reportDescription(code, j.id, v.text, v.lang), fail, 1200);
+  const auto = j.autoDescription || "";
   return (
     <div className="rp-desc">
-      <LangText label="Description" aria={`Description for ${j.name}`} multiline max={1000} value={d.text} lang={d.lang}
+      <LangText label={auto ? "Description (empty = the activity's description)" : "Description"} aria={`Description for ${j.name}${j.activity ? ` · ${j.activity}` : ""}`} multiline max={1000} value={d.text} lang={d.lang}
         onText={(v) => setD((x) => ({ ...x, text: v }))} onLang={(v) => setD((x) => ({ ...x, lang: v }))} onBlur={a.flush} />
+      {auto && !d.text.trim() && <p className="rp-auto-desc" dir="auto"><span className="field-hint">In the report: </span>{auto}</p>}
+      {auto && d.text.trim() && <p className="field-hint">Your text is used instead of the activity's description (“{auto.length > 80 ? `${auto.slice(0, 80)}…` : auto}”). Empty the box to use it again.</p>}
       <div className="rp-desc-foot">
-        <span className="field-hint">{d.text.length ? `${d.text.length} / 1000` : "No description"}</span>
+        <span className="field-hint">{d.text.length ? `${d.text.length} / 1000` : auto ? "The activity's description" : "No description"}</span>
         <SaveState a={a} idle={d.text.trim() ? "Saved" : " "} />
       </div>
     </div>
@@ -860,7 +1040,7 @@ function JamaatPhotos({ j, code, per, limits, fail, setMsg, patch }) {
   return (
     <section className="panel rp-jm">
       <div className="rp-jm-head">
-        <div><b>{j.name}</b> <span className="rp-jt">{j.jamiat}</span></div>
+        <div><b>{j.name}</b> <span className="rp-jt">{j.jamiat}</span>{j.activity && <span className="rp-jt rp-act">· {j.activity}{j.category ? ` (${j.category})` : ""}</span>}</div>
         {picked
           ? <span className="pill good">Chosen{j.pickedBy && j.picked ? ` by ${j.pickedBy}` : ""}</span>
           : <span className="pill na">Not chosen — first {plural(Math.min(per, j.photos.length), "photo")} used</span>}
@@ -871,7 +1051,7 @@ function JamaatPhotos({ j, code, per, limits, fail, setMsg, patch }) {
           return (
             <div key={p.id} className={`rp-ph${n >= 0 ? " is-on" : ""}`}>
               <button type="button" className="rp-ph-pick" onClick={() => toggle(i)} aria-pressed={n >= 0} disabled={!!busy}
-                aria-label={`${n >= 0 ? "Remove" : "Use"} photo ${i + 1} (${p.name})`} title={`${p.field} · ${p.name}`}>
+                aria-label={`${n >= 0 ? "Remove" : "Use"} photo ${i + 1} (${p.name})`} title={`${p.field}${p.category ? ` · ${p.category}` : ""} · ${p.name}`}>
                 <img src={p.thumb} alt="" loading="lazy" />
                 {n >= 0 && <span className="rp-ph-n">{n + 1}</span>}
                 {p.added && <span className="rp-ph-tag">Added</span>}
@@ -897,6 +1077,95 @@ function JamaatPhotos({ j, code, per, limits, fail, setMsg, patch }) {
       </div>
       <JamaatDescription j={j} code={code} fail={fail} />
     </section>
+  );
+}
+
+// ---------- Report settings (Super Admin, Media) ----------
+// The page's typing boxes use the report's font too ("Al-Kanz" in styles.css = /api/reports/font): after a change
+// the new font is loaded again here, so they show it at once.
+function reloadReportFont() {
+  if (typeof FontFace === "undefined" || !document.fonts) return;
+  const f = new FontFace("Al-Kanz", `url(/api/reports/font?v=${Date.now()})`);
+  f.load().then(() => {
+    for (const old of [...document.fonts]) if (old.family.replace(/"/g, "") === "Al-Kanz" && old !== f) document.fonts.delete(old);
+    document.fonts.add(f);
+  }).catch(() => { /* kept as it was */ });
+}
+
+const SAMPLE_LUD = "بسم الله الرحمن الرحيم";
+
+function ReportSettings({ fail, setMsg }) {
+  const [s, setS] = useState(null);
+  const [jm, setJm] = useState("");
+  const [ds, setDs] = useState("");
+  const [busy, setBusy] = useState(""); // "" | "save" | "font" | "reset"
+  const [progress, setProgress] = useState(null);
+  const failRef = useRef(fail);
+  failRef.current = fail;
+  const show = (r) => { setS(r); setJm(r.jamaatSize == null ? "" : String(r.jamaatSize)); setDs(r.descriptionSize == null ? "" : String(r.descriptionSize)); };
+  useEffect(() => { reportSettings().then(show).catch((e) => failRef.current(e)); }, []);
+  if (!s) return <div className="panel em-loading">Loading…</div>;
+
+  const dirty = jm !== (s.jamaatSize == null ? "" : String(s.jamaatSize)) || ds !== (s.descriptionSize == null ? "" : String(s.descriptionSize));
+  const run = async (what, fn) => { setBusy(what); try { await fn(); } catch (e) { fail(e); } finally { setBusy(""); setProgress(null); } };
+  const saveSizes = () => run("save", async () => {
+    show(await reportSettingsSave({ jamaatSize: jm.trim() === "" ? null : jm, descriptionSize: ds.trim() === "" ? null : ds }));
+    setMsg({ type: "ok", text: "Letter sizes saved. Reports made from now on use them." });
+  });
+  const upload = (file) => run("font", async () => {
+    if (!file) return;
+    if (file.size > s.maxFontMb * 1048576) throw new Error(`The font file is too large (largest ${s.maxFontMb} MB).`);
+    setProgress(0);
+    const r = await reportFontUpload(file, setProgress);
+    show(r);
+    reloadReportFont();
+    setMsg({ type: "ok", text: `Font “${r.font.name}” is now used for Lisan ud Dawat in the reports. Check a report with Sample PDF (Formats).` });
+  });
+  const reset = async () => {
+    if (!(await confirmDialog({ title: `Use the built-in font again?`, message: `Reports go back to ${s.font.custom ? "the built-in font" : s.font.name}. The uploaded font “${s.font.name}” is removed (upload it again to use it).`, confirmText: "Use built-in font" }))) return;
+    run("reset", async () => { const r = await reportFontReset(); show(r); reloadReportFont(); setMsg({ type: "ok", text: `Reports use the built-in font (${r.font.name}) again.` }); });
+  };
+  const sizeBox = (label, value, set, hint) => (
+    <label className="field rp-mm"><span className="field-label">{label}</span>
+      <input className="input" type="number" min={s.sizeMin} max={s.sizeMax} step="0.5" inputMode="decimal" value={value} placeholder="As in the format"
+        disabled={!!busy} onChange={(e) => set(e.target.value)} />
+      <span className="field-hint">{hint}</span>
+    </label>
+  );
+
+  return (
+    <>
+      <section className="panel rp-add">
+        <h2>Lisan ud Dawat font</h2>
+        <p className="field-hint">The font used for everything written in Lisan ud Dawat / Arabic in the reports: Jamaat and Jamiat names, title, date and descriptions. Media's typing boxes on Choose photos use it too, so text looks as it will print. English is written in Helvetica.</p>
+        <div className="rp-font-now">
+          <div>
+            <b>{s.font.name}</b> {s.font.custom ? <span className="pill good">Uploaded</span> : <span className="pill na">Built-in</span>}
+            {s.font.custom && <div className="field-hint">{s.font.fileName || "Font file"} ({sizeText(s.font.size)}){s.font.at ? ` · ${fmtAt(s.font.at)}` : ""}{s.font.by ? ` · by ${s.font.by}` : ""}</div>}
+          </div>
+          <div className="kanz-sample" dir="rtl" lang="ar">{SAMPLE_LUD}</div>
+        </div>
+        <div className="rp-fmt-actions">
+          <label className={`btn btn-primary${busy ? " is-disabled" : ""}`}>
+            {busy === "font" ? (progress !== null && progress < 1 ? `Uploading ${Math.round(progress * 100)}%` : "Checking the font…") : s.font.custom ? "Upload another font" : "Upload a font"}
+            <input type="file" accept=".ttf,.otf,font/ttf,font/otf" hidden disabled={!!busy} onChange={(e) => { const f = e.target.files[0]; e.target.value = ""; upload(f); }} />
+          </label>
+          {s.font.custom && <button type="button" className="btn btn-ghost" disabled={!!busy} onClick={reset}>{busy === "reset" ? "Changing…" : "Use built-in font (Al-Kanz)"}</button>}
+        </div>
+        <p className="field-hint">A .ttf or .otf file with Arabic letters, up to {s.maxFontMb} MB. Text already typed for the old font may need typing again if the new font doesn't have the same letters (the report then shows the English name instead).</p>
+      </section>
+
+      <section className="panel rp-add">
+        <h2>Letter sizes</h2>
+        <p className="field-hint">In points (pt), from {s.sizeMin} to {s.sizeMax}. Empty = the size of the word in the format PDF. A name or description too long for its place is still made smaller to fit.</p>
+        <div className="rp-fmt-edit">
+          {sizeBox("Jamaat name size (pt)", jm, setJm, "The Jamaat's name.")}
+          {sizeBox("Description size (pt)", ds, setDs, "Each Jamaat's description.")}
+          <button type="button" className="btn btn-primary rp-go" disabled={!dirty || !!busy} onClick={saveSizes}>{busy === "save" ? "Saving…" : "Save"}</button>
+        </div>
+        {s.updatedBy && <p className="field-hint">Last changed {s.updatedAt ? fmtAt(s.updatedAt) : ""} by {s.updatedBy}.</p>}
+      </section>
+    </>
   );
 }
 
@@ -927,10 +1196,11 @@ function Formats({ formats, reload, maxMb, fail, setMsg }) {
           <li>Draw a box where each photo goes and type the word <b>Image</b> inside it.</li>
           <li>Type <b>Jamaat</b> where a Jamaat's name goes and <b>Jamiat</b> where its Jamiat's name goes (on their own, nothing else in that text). <b>{"{{Jamaat}}"}</b> also works. Words in capitals (JAMAAT) are treated as labels and stay.</li>
           <li>Each <b>Jamaat</b> word is one Jamaat on the page: 3 rows with Jamaat = 3 Jamaats a page. The Image boxes next to it are its photos.</li>
+          <li>Optional: type <b>Category</b> where the category of the photos goes (the category of the activity each photo was uploaded for, e.g. Tibb). One <b>Category</b> under each Image box = each photo's own category; one for the Jamaat = the categories of all its photos (“Tibb, Riyadah”).</li>
           <li>Optional: type <b>Title</b> and <b>Date</b> where the report's title and date go (Media types them on Choose photos, in Lisan ud Dawat or English), and draw a box with the word <b>Description</b> inside it next to each Jamaat for its description (it is written inside that box, on as many lines as needed).</li>
           <li>Save it as a PDF (text must stay text, not a picture) and upload it. Then check it with <b>Sample PDF</b>.</li>
         </ol>
-        <p className="field-hint">Each photo fills its box, like a frame in Canva: a photo of a different shape is cut to fit (from its centre; which part shows can be changed when generating, in Arrange photos). If a Jamaat has fewer photos than boxes, its photos are centred and the empty boxes are removed.</p>
+        <p className="field-hint">Each photo fills its box, like a frame in Canva: a photo of a different shape is cut to fit (from its centre; which part shows can be changed when generating, in Arrange photos). The photo takes the shape of its box (rounded corners too) and sits inside its border, so the box's border and background stay around it. If a Jamaat has fewer photos than boxes, its photos are centred (each with its box) and the empty boxes are removed.</p>
       </section>
 
       <section className="panel rp-add">

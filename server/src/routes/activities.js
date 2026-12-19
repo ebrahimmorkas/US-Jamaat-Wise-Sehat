@@ -4,6 +4,9 @@
 //   POST   /             add one       { name, description, categoryId }
 //   PATCH  /:id          change one    { name?, description?, categoryId? }
 //   DELETE /:id          status "D" (kept in the database, can't be restored)
+// Description variables ({name} in a description, filled from the form question tagged with it; else the fallback):
+//   POST /variables { name, fallback }   PATCH /variables/:id { name?, fallback? } (a new name is changed in every
+//   description too)   DELETE /variables/:id (not while a description uses it)
 // Bulk upload (Excel): GET /bulk/sample, POST /bulk/preview (every row checked, nothing saved),
 //   POST /bulk (adds the rows that are OK; a failed row never stops the others). Format: services/activityImport.js.
 const express = require("express");
@@ -16,6 +19,8 @@ const { nameKey, NAME_MAX, DESCRIPTION_MAX } = require("../models/ActivityItem")
 const { audit, diff } = require("../services/audit");
 const { InputError, requireId, sendError } = require("../lib/validate");
 const { DELETED, notDeleted, isDeleted, markDeleted, statusChange } = require("../lib/softDelete");
+const ActivityVariable = require("../models/ActivityVariable");
+const AT = require("../services/activityText");
 
 const router = express.Router();
 router.use(requireAuth, requireRole("superadmin", "jc"), (req, res, next) => {
@@ -46,11 +51,18 @@ function parseName(v) {
   if (s.length > NAME_MAX) throw new InputError(`Activity Name is too long (max ${NAME_MAX} characters).`);
   return s;
 }
-function parseDescription(v) {
+async function parseDescription(v) {
   const s = activityImport.cleanDescription(v);
   if (s.length > DESCRIPTION_MAX) throw new InputError(`Description is too long (max ${DESCRIPTION_MAX} characters).`);
+  const names = AT.namesIn(s);
+  if (names.length) {
+    const vars = await AT.variables();
+    const unknown = names.filter((n) => !vars.has(n));
+    if (unknown.length) throw new InputError(`The description uses ${unknown.map((n) => `{${n}}`).join(", ")}, which ${unknown.length === 1 ? "is not a variable" : "are not variables"}. Add ${unknown.length === 1 ? "it" : "them"} under Description variables first (or check the spelling).`);
+  }
   return s;
 }
+const varOut = (v) => ({ id: String(v._id), name: v.name, fallback: v.fallback || "", updatedBy: v.updatedBy || v.createdBy || "", updatedAt: v.updatedAt || null });
 async function findCategory(id) {
   if (!id) throw new InputError("Choose the Category.");
   const c = await ActivityCategory.findOne({ _id: requireId(id, "Category"), ...notDeleted(), isActive: true }).select("name").lean();
@@ -69,12 +81,14 @@ async function categoryNames() {
 // ---------- GET /api/activities ----------
 router.get("/", async (req, res, next) => {
   try {
-    const [items, cats, names] = await Promise.all([
+    const [items, cats, names, vars] = await Promise.all([
       ActivityItem.find(notDeleted()).sort({ createdAt: -1 }).lean(),
       activityImport.activeCategories(),
       categoryNames(),
+      ActivityVariable.find(notDeleted()).sort({ name: 1 }).lean(),
     ]);
     res.json({
+      variables: vars.map(varOut),
       categories: cats.map((c) => ({ id: String(c._id), name: c.name })),
       activities: items.map((a) => out(a, names.get(String(a.category)))),
       limits: { name: NAME_MAX, description: DESCRIPTION_MAX, rows: activityImport.MAX_ROWS },
@@ -149,7 +163,7 @@ router.post("/", async (req, res, next) => {
   try {
     const body = req.body || {};
     const name = parseName(body.name);
-    const description = parseDescription(body.description);
+    const description = await parseDescription(body.description);
     const cat = await findCategory(body.categoryId);
     await checkFree(cat._id, name);
     const a = await ActivityItem.create({ name, nameKey: nameKey(name), description, category: cat._id, createdBy: req.user.email, updatedBy: req.user.email });
@@ -158,6 +172,79 @@ router.post("/", async (req, res, next) => {
   } catch (err) {
     sendError(err, res, next, DUPLICATE);
   }
+});
+
+// ---------- Description variables ----------
+const VAR_TAKEN = "A variable with this name already exists.";
+function parseVarName(v) {
+  const s = String(v == null ? "" : v).trim().replace(/^\{|\}$/g, "").trim().toLowerCase();
+  if (!s) throw new InputError("Enter the variable's name.");
+  if (!ActivityVariable.NAME_RE.test(s)) throw new InputError("A variable's name: small letters, digits and _ only, starting with a letter (at most 30), e.g. people or people_count.");
+  return s;
+}
+function parseFallback(v) {
+  const s = String(v == null ? "" : v).replace(/\s+/g, " ").trim();
+  if (s.length > ActivityVariable.FALLBACK_MAX) throw new InputError(`The fallback is too long (max ${ActivityVariable.FALLBACK_MAX} characters).`);
+  return s;
+}
+const varTarget = (v) => ({ type: "activity_variable", id: String(v._id), label: `{${v.name}}` });
+const VAR_FIELDS = [["name", "Name"], ["fallback", "Fallback"]];
+// the activities whose description uses {name}
+async function usersOf(name) {
+  const re = new RegExp(`\\{\\s*${name}\\s*\\}`, "i");
+  return ActivityItem.find({ ...notDeleted(), description: re }).select("name description").lean();
+}
+
+router.post("/variables", async (req, res, next) => {
+  try {
+    const b = req.body || {};
+    const name = parseVarName(b.name);
+    if (await ActivityVariable.exists({ name, ...notDeleted() })) throw new InputError(VAR_TAKEN, 409);
+    const v = await ActivityVariable.create({ name, fallback: parseFallback(b.fallback), createdBy: req.user.email, updatedBy: req.user.email });
+    audit(req, "activity_variable_saved", { target: varTarget(v), changes: diff(null, v.toObject(), VAR_FIELDS) });
+    res.status(201).json({ variable: varOut(v) });
+  } catch (err) { sendError(err, res, next, VAR_TAKEN); }
+});
+
+router.patch("/variables/:id", async (req, res, next) => {
+  try {
+    const b = req.body || {};
+    const v = await ActivityVariable.findById(requireId(req.params.id, "variable"));
+    if (!v || isDeleted(v)) throw new InputError("This variable was deleted or doesn't exist.", 404);
+    const before = v.toObject();
+    if ("name" in b) v.name = parseVarName(b.name);
+    if ("fallback" in b) v.fallback = parseFallback(b.fallback);
+    let renamed = 0;
+    if (v.name !== before.name) {
+      if (await ActivityVariable.exists({ name: v.name, ...notDeleted(), _id: { $ne: v._id } })) throw new InputError(VAR_TAKEN, 409);
+      // the descriptions that use it are changed too
+      const re = new RegExp(`\\{\\s*${before.name}\\s*\\}`, "gi");
+      for (const a of await usersOf(before.name)) {
+        await ActivityItem.updateOne({ _id: a._id }, { $set: { description: a.description.replace(re, `{${v.name}}`), updatedBy: req.user.email } });
+        renamed++;
+      }
+    }
+    const changes = diff(before, v.toObject(), VAR_FIELDS);
+    if (changes.length) {
+      v.updatedBy = req.user.email;
+      await v.save();
+      audit(req, "activity_variable_saved", { target: varTarget(v), changes, details: renamed ? { descriptionsChanged: renamed } : undefined });
+    }
+    res.json({ variable: varOut(v), descriptionsChanged: renamed });
+  } catch (err) { sendError(err, res, next, VAR_TAKEN); }
+});
+
+router.delete("/variables/:id", async (req, res, next) => {
+  try {
+    const v = await ActivityVariable.findById(requireId(req.params.id, "variable"));
+    if (!v || isDeleted(v)) throw new InputError("This variable was deleted or doesn't exist.", 404);
+    const used = await usersOf(v.name);
+    if (used.length) throw new InputError(`{${v.name}} is used in the description of ${used.slice(0, 5).map((a) => a.name).join(", ")}${used.length > 5 ? ` and ${used.length - 5} more` : ""}. Take it out of ${used.length === 1 ? "that description" : "those descriptions"} first.`, 409);
+    markDeleted(v, req.user.email);
+    await v.save();
+    audit(req, "activity_variable_deleted", { target: varTarget(v), changes: [statusChange("A", DELETED)] });
+    res.status(204).end();
+  } catch (err) { sendError(err, res, next); }
 });
 
 // ---------- PATCH /api/activities/:id ----------
@@ -170,7 +257,7 @@ router.patch("/:id", async (req, res, next) => {
     const before = { ...a.toObject(), categoryName: names.get(String(a.category)) || "" };
     let catName = before.categoryName;
     if ("name" in body) { a.name = parseName(body.name); a.nameKey = nameKey(a.name); }
-    if ("description" in body) a.description = parseDescription(body.description);
+    if ("description" in body) a.description = await parseDescription(body.description);
     if ("categoryId" in body && String(body.categoryId) !== String(a.category)) {
       const cat = await findCategory(body.categoryId);
       a.category = cat._id;

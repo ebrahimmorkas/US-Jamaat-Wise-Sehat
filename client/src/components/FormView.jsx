@@ -4,7 +4,7 @@ import MultiSelect from "./MultiSelect";
 import { CloseIcon, UploadIcon } from "./Icons";
 
 // A form as the person filling it sees it (also the Super Admin's preview).
-//   form: { title, description, topImage, fields: [{ key, type, label, help, placeholder, required, options, min, max, maxFiles, accept, maxMb, showIf? }] }
+//   form: { title, description, topImage, fields: [{ key, type, label, help, placeholder, required, options, min, max, maxFiles, minFiles, accept, maxMb, showIf? }] }
 //   showIf: { field: <earlier key>, values: [answers] } — the field shows only when that answer is one of them
 //   values: { <key>: value }   onChange(key, value | (old) => value, problemKey?)   problems: { <key>: message }
 //   onUpload(field, File, change) -> Promise; onRemoveFile(field, item, change) — change(fn) changes that question's
@@ -14,10 +14,21 @@ import { CloseIcon, UploadIcon } from "./Icons";
 //   The Activity question's value is a list of activities [{ id, activity | other + name + category, answers }];
 //   the questions with perActivity are asked inside each activity (categories: only for those categories).
 //   Problems of one activity: "<key>:<activity id>:<question key | _activity | _name | _category>".
+//   activityImage (Activity Image Upload): instead of its question, a highlighted "Please upload <n> images for
+//   <activity>" (n from minFiles / maxFiles).
 export const fmtWhen = (d) => (d ? new Date(d).toLocaleString([], { weekday: "short", day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" }) : "");
 export const myZone = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch { return ""; } };
 export const fmtSize = (b) => (b >= 1024 * 1024 * 1024 ? `${(b / 1024 / 1024 / 1024).toFixed(1)} GB` : b >= 1024 * 1024 ? `${(b / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
 const isLayout = (t) => t === "heading" || t === "paragraph";
+
+/** How many images an Activity Image Upload asks for: "2 images", "2 to 4 images", "up to 4 images", "1 image". */
+export function imagesWanted(f) {
+  const most = Number(f.maxFiles) || 1, least = Number(f.minFiles) || 0;
+  const im = (n) => (n === 1 ? "image" : "images");
+  if (least > 1 && least < most) return `${least} to ${most} images`;
+  if (least > 1 || most === 1) return `${most} ${im(most)}`;
+  return `up to ${most} images`;
+}
 
 // ---------- Conditions ("show only if an earlier answer is …") — the server works it out the same way ----------
 const conditionMet = (answer, values) => (Array.isArray(answer) ? answer.some((a) => values.includes(a)) : answer != null && answer !== "" && values.includes(String(answer)));
@@ -210,16 +221,19 @@ function ActivityEntry({ n, i, f, e, block, lists, values, shown, problems, canR
         m += 1;
         const setQ = (v) => update((x) => ({ ...x, answers: { ...x.answers, [q.key]: typeof v === "function" ? v(x.answers[q.key]) : v } }), pk(q.key));
         const change = (fn) => setQ((old) => fn(Array.isArray(old) ? old : []));
+        const actName = chosen ? chosen.name : e.other && e.name.trim() ? e.name.trim() : "";
         return (
           <Question key={q.key} n={`${n}.${m}`} f={q} value={(e.answers || {})[q.key]} problem={problems[pk(q.key)]} domId={`q-${f.key}-${e.id}-${q.key}`}
-            set={setQ} preview={preview} onUpload={(ff, file) => onUpload(ff, file, change)} onRemoveFile={(ff, item) => onRemoveFile(ff, item, change)} />
+            set={setQ} preview={preview} onUpload={(ff, file) => onUpload(ff, file, change)} onRemoveFile={(ff, item) => onRemoveFile(ff, item, change)}
+            prompt={q.activityImage ? <>Please upload <b>{imagesWanted(q)}</b> for <mark className="fv-actimg-name">{actName || "this activity"}</mark></> : null} />
         );
       })}
     </div>
   );
 }
 
-function Question({ n, f, value, problem, set, preview, locked, onUpload, onRemoveFile, domId }) {
+// prompt: shown instead of the question, highlighted (Activity Image Upload)
+function Question({ n, f, value, problem, set, preview, locked, onUpload, onRemoveFile, domId, prompt }) {
   const id = domId || `q-${f.key}`;
   const hint = hintOf(f);
   // Files of a question at the top of the form (inside an activity, onUpload / onRemoveFile already know where).
@@ -227,8 +241,8 @@ function Question({ n, f, value, problem, set, preview, locked, onUpload, onRemo
   const up = domId ? onUpload : (ff, file) => onUpload(ff, file, change);
   const rm = domId ? onRemoveFile : (ff, item) => onRemoveFile(ff, item, change);
   return (
-    <fieldset className={`fv-q${problem ? " has-problem" : ""}`} id={id} disabled={locked}>
-      <legend className="fv-label"><span className="fv-n">{typeof n === "string" ? n : `${n}.`}</span> {f.label}{f.required && <span className="fv-star" aria-label="required"> *</span>}</legend>
+    <fieldset className={`fv-q${prompt ? " fv-actimg" : ""}${problem ? " has-problem" : ""}`} id={id} disabled={locked}>
+      <legend className="fv-label"><span className="fv-n">{typeof n === "string" ? n : `${n}.`}</span> {prompt || f.label}{f.required && <span className="fv-star" aria-label="required"> *</span>}</legend>
       {f.help && <p className="fv-help">{f.help}</p>}
       <Input f={f} value={value} set={set} id={id} preview={preview} onUpload={up} onRemoveFile={rm} />
       {hint && <p className="fv-hint">{hint}</p>}
@@ -242,7 +256,11 @@ function hintOf(f) {
   if (t === "number") return f.min != null && f.max != null ? `Enter a number from ${f.min} to ${f.max}` : f.min != null ? `Enter a number of ${f.min} or more` : f.max != null ? `Enter a number up to ${f.max}` : "";
   if (t === "checkbox" || t === "multi_select") return f.min != null && f.max != null ? `Choose ${f.min} to ${f.max}` : f.min != null ? `Choose at least ${f.min}` : f.max != null ? `Choose up to ${f.max}` : "";
   if (t === "short_text" || t === "long_text") return f.min != null && f.max != null ? `Write ${f.min} to ${f.max} characters` : f.min != null ? `Write at least ${f.min} characters` : f.max != null ? `Up to ${f.max} characters` : "";
-  if (t === "image" || t === "video" || t === "file") return `${(f.accept || []).map((e) => e.toUpperCase()).join(", ")} · up to ${f.maxMb} MB${(f.maxFiles || 1) > 1 ? ` each · up to ${f.maxFiles} files` : ""}`;
+  if (t === "image" || t === "video" || t === "file") {
+    const most = f.maxFiles || 1, least = f.minFiles || 0, what = t === "image" ? "photos" : "files";
+    const count = least > 1 ? (least === most ? ` each · ${most} ${what}` : ` each · ${least} to ${most} ${what}`) : most > 1 ? ` each · up to ${most} ${what}` : "";
+    return `${(f.accept || []).map((e) => e.toUpperCase()).join(", ")} · up to ${f.maxMb} MB${count}`;
+  }
   return "";
 }
 

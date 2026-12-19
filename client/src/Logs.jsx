@@ -60,6 +60,7 @@ const ACTION_LABELS = {
   reminder_sent: "Sent a form reminder",
   report_format_saved: "Saved a report format",
   report_format_deleted: "Deleted a report format",
+  report_settings_saved: "Changed the report settings",
   report_photos_chosen: "Chose photos for a report",
   report_generated: "Generated a report",
   report_photo_downloaded: "Downloaded a form photo",
@@ -87,6 +88,8 @@ const ACTION_LABELS = {
   activity_created: "Added an activity",
   activity_updated: "Changed an activity",
   activity_deleted: "Deleted an activity (status D)",
+  activity_variable_saved: "Saved a description variable",
+  activity_variable_deleted: "Deleted a description variable",
   activities_uploaded: "Uploaded activities from Excel",
 };
 const ROLE_LABELS = { saheb: "Saheb", superadmin: "Super Admin", jc: "JC", jamaat_coordinator: "Jamaat Coordinator", media: "Media" };

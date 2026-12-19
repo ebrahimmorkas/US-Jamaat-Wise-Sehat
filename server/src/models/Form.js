@@ -52,6 +52,8 @@ const fieldSchema = new mongoose.Schema(
     accept: { type: [String], default: undefined },
     maxSizeMb: { type: Number, default: null },
     maxFiles: { type: Number, default: null },
+    // uploads: fewest files (null = no minimum). Counts when the question is required or anything is uploaded.
+    minFiles: { type: Number, default: null },
     // Removed from the form after people answered it: hidden from the form, kept with its answers.
     hidden: { type: Boolean, default: false },
     // Shown only when an earlier choice question has one of these answers (none = always shown).
@@ -62,6 +64,12 @@ const fieldSchema = new mongoose.Schema(
     // Asked for each activity (the questions right under the Activity question), only for activities of these
     // categories (ActivityCategory ids; empty = every category). A heading's categories cover its section.
     perActivity: { type: Boolean, default: undefined },
+    // "Activity Image Upload" (an image question asked for each activity): people see "Please upload <n> images for
+    // <activity>" instead of the question; label = its name in responses and reports.
+    activityImage: { type: Boolean, default: undefined },
+    // Biweekly forms: the description variable (ActivityVariable id) this question's answer fills in the report's
+    // activity descriptions ({people} -> "10"; blank -> the variable's fallback).
+    variable: { type: String, default: undefined },
     categories: { type: [String], default: undefined },
   },
   { _id: false }

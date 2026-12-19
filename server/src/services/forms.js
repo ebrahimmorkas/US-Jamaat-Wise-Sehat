@@ -102,7 +102,10 @@ function parseField(f, i, old) {
   if (!f || typeof f !== "object") throw new InputError(`Question ${i + 1} is not readable.`);
   const t = TYPES[f.type];
   if (!t) throw new InputError(`Question ${i + 1}: choose a field type.`);
-  const label = clean(f.label, 300);
+  // Activity Image Upload: people see "Please upload <n> images for <activity>" (the label is only its name in
+  // responses and reports)
+  const actImage = !!f.activityImage && f.type === "image";
+  const label = clean(f.label, 300) || (actImage ? "Activity images" : "");
   const name = label ? `“${label.slice(0, 40)}”` : `Question ${i + 1}`;
   if (!label && f.type !== "paragraph") throw new InputError(`${name}: type the ${t.layout ? "heading" : "question"}.`);
   const out = {
@@ -118,9 +121,10 @@ function parseField(f, i, old) {
   if (f.type === "activity") {
     out.placeholder = "";
     out.allowOther = f.allowOther !== false; // "Other (not in the list)": they type the name and choose its category
-  } else if (f.perActivity) {
+  } else if (f.perActivity || actImage) {
     // Asked for each activity (inside the activity block); `categories` empty = every category. Checked in parseForm.
     out.perActivity = true;
+    if (actImage) out.activityImage = true;
     out.categories = [...new Set((Array.isArray(f.categories) ? f.categories : []).map(String))];
   }
   if (t.choice) {
@@ -144,6 +148,8 @@ function parseField(f, i, old) {
     }
     if (out.min != null && out.max != null && out.min > out.max) throw new InputError(`${name}: the lowest is more than the highest.`);
   }
+  // Biweekly forms: fills a description variable (a question with an answer that can be written in a sentence)
+  if (f.variable && /^[a-f0-9]{24}$/i.test(String(f.variable)) && !t.layout && !t.upload && f.type !== "activity") out.variable = String(f.variable);
   if (f.type === "rating") {
     const stars = numOrNull(f.max, `${name}: number of stars`) || 5;
     if (!Number.isInteger(stars) || stars < 3 || stars > 10) throw new InputError(`${name}: number of stars must be 3 to 10.`);
@@ -155,6 +161,10 @@ function parseField(f, i, old) {
     const files = numOrNull(f.maxFiles, `${name}: number of files`) || 1;
     if (!Number.isInteger(files) || files < 1 || files > LIMITS.files) throw new InputError(`${name}: number of files must be 1 to ${LIMITS.files}.`);
     out.maxFiles = files;
+    const least = numOrNull(f.minFiles, `${name}: fewest files`);
+    if (least != null && (!Number.isInteger(least) || least < 1 || least > LIMITS.files)) throw new InputError(`${name}: fewest files must be 1 to ${LIMITS.files}.`);
+    if (least != null && least > files) throw new InputError(`${name}: fewest files (${least}) is more than the most files (${files}).`);
+    out.minFiles = least != null && least > 1 ? least : null; // 1 = the same as no minimum (an answer has at least one)
   }
   return out;
 }
@@ -286,7 +296,8 @@ function checkActivityBlock(out) {
   const acts = fields.filter((f) => f.type === "activity");
   if (out.kind !== "biweekly") {
     if (acts.length) throw new InputError("The Activity question is only for Biweekly forms.");
-    fields.forEach((f) => { delete f.perActivity; delete f.categories; });
+    if (fields.some((f) => f.activityImage)) throw new InputError("Activity Image Upload is only for Biweekly forms (it is asked for each activity).");
+    fields.forEach((f) => { delete f.perActivity; delete f.categories; delete f.variable; });
     return;
   }
   if (acts.length > 1) throw new InputError("A form can have only one Activity question (people add as many activities as they did in it).");
@@ -299,7 +310,7 @@ function checkActivityBlock(out) {
     }
     if (!f.perActivity) { inBlock = false; return; }
     const name = f.label ? `“${f.label.slice(0, 40)}”` : `Question ${i + 1}`;
-    if (at < 0) throw new InputError(`${name} is asked for each activity, but the form has no Activity question. Add one, or untick “Ask for each activity”.`);
+    if (at < 0) throw new InputError(`${name} is asked for each activity, but the form has no Activity question. Add one, or ${f.activityImage ? "remove it" : "untick “Ask for each activity”"}.`);
     if (!inBlock) throw new InputError(`${name} is asked for each activity: move it up, right under the Activity question with the other questions asked for each activity.`);
   });
 }
@@ -555,6 +566,7 @@ async function checkValue(f, input, files) {
       let list;
       try { list = await files(f, v); } catch (err) { return fail(err.message); }
       if (f.required && !list.length) return fail("Upload a file.");
+      if (f.minFiles && list.length && list.length < f.minFiles) return fail(`Upload at least ${f.minFiles} files (now ${list.length}).`);
       return ok(list);
     }
     default: return { has: false };
@@ -642,11 +654,11 @@ function answeredKeysOf(answers, into = new Set()) {
  */
 function filesOf(form, answers, field) {
   const a = answers || {};
-  if (!field.perActivity) return (Array.isArray(a[field.key]) ? a[field.key] : []).filter((x) => x && x.upload).map((file) => ({ file, activity: "" }));
+  if (!field.perActivity) return (Array.isArray(a[field.key]) ? a[field.key] : []).filter((x) => x && x.upload).map((file) => ({ file, activity: "", category: "", categoryId: "" }));
   const act = form.fields.find((x) => x.type === "activity");
   const out = [];
   for (const e of act && isEntryList(a[act.key]) ? a[act.key] : []) {
-    for (const file of Array.isArray(e.answers[field.key]) ? e.answers[field.key] : []) if (file && file.upload) out.push({ file, activity: e.name || "" });
+    for (const file of Array.isArray(e.answers[field.key]) ? e.answers[field.key] : []) if (file && file.upload) out.push({ file, activity: e.name || "", category: e.categoryName || "", categoryId: e.category ? String(e.category) : "" });
   }
   return out;
 }
