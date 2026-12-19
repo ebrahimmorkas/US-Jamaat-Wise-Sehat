@@ -778,7 +778,8 @@ function FieldCard({ f, i, types, groups, meta, locked, all, set, up, down, canU
           </>}
         </div>
       )}
-      {!isAct && <ShowIf f={f} i={i} all={all} set={set} />}
+      {/* The Activity question too: hidden, it hides its questions asked for each activity with it */}
+      <ShowIf f={f} i={i} all={all} set={set} />
     </div>
   );
 }
