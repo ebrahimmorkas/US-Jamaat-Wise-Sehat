@@ -70,9 +70,11 @@ function locate(f) {
   const name = providerOf(f);
   const p = PROVIDERS[name];
   const { n, id } = splitId(f);
+  // A live Mongoose record loses its fields (url …) when copied with "...": take its plain values first.
+  const plain = f && typeof f.toObject === "function" ? f.toObject() : f;
   const a = p.accounts().find((x) => x.n === n) || null;
   const usable = name === "local" || (a && p.configured(a)); // files on this disk open even when Local is switched off
-  return { name, p, n, a: usable ? a || { n: 1 } : null, file: f && typeof f === "object" ? { ...f, fileId: id } : { fileId: id }, id };
+  return { name, p, n, a: usable ? a || { n: 1 } : null, file: plain && typeof plain === "object" ? { ...plain, fileId: id } : { fileId: id }, id };
 }
 
 // ---------- accounts that just failed rest a while (new uploads try the others first) ----------
