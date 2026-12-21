@@ -141,7 +141,7 @@ const TOPICS = {
     about: "upload or change a report format (PDF)",
     text: () => [
       "**Report formats** (Reports → Formats; Media can do this too)",
-      "Upload a one-page PDF: borders and background, a box with the word **Image** where each photo goes, the words **Jamiat** and **Jamaat** where the names go, and optionally **Title**, **Date** and a box with **Description**. Each photo fills its Image box like a frame in Canva (the photo size in mm is used only where the word Image has no box around it). Download the sample PDF to check it.",
+      "Upload a PDF of the report's page: borders and background, a box with the word **Image** where each photo goes, the words **Jamiat** and **Jamaat** where the names go, and optionally **Category**, **Title**, **Date** and a box with **Description**. The categories' Lisan ud Dawat names are typed in Reports → Report settings. Each photo fills its Image box like a frame in Canva (the photo size in mm is used only where the word Image has no box around it). The PDF may have more pages after the first: the same design with fewer Jamaats (e.g. with a closing line), used for the report's last page when that many are left. Download the sample PDF to check it.",
     ],
   },
   masters: {

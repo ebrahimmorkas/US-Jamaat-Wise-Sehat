@@ -383,6 +383,8 @@ export const reportSettings = () => request("/api/reports/settings");
 export const reportSettingsSave = (body) => request("/api/reports/settings", { method: "PUT", body });
 export const reportFontUpload = (file, onProgress) => request("/api/reports/settings/font", { method: "PUT", file, onProgress });
 export const reportFontReset = () => request("/api/reports/settings/font", { method: "DELETE" });
+export const reportCategoryNames = () => request("/api/reports/category-names");
+export const reportCategoryNamesSave = (names) => request("/api/reports/category-names", { method: "PUT", body: { names } });
 export const reportHeadingLayout = (code, adjust) => request(`/api/reports/forms/${enc(code)}/heading-layout`, { method: "PUT", body: adjust });
 export const reportPhotoFile = (id) => saveBlob(`/api/reports/photos/${enc(id)}/file`);
 export const reportGenerate = (form, format, name, only, order) => request("/api/reports/generate", { method: "POST", body: { form, format, name, order: order || "jamiat", ...(only ? { jamiats: only.jamiats, jamaats: only.jamaats, categories: only.categories || [] } : {}) } });
