@@ -22,11 +22,11 @@ const TOPICS = {
     about: "add, edit or delete one user",
     text: () => [
       "**Add a user** (Users page → Add a user)",
-      "1. Type their Gmail address and choose the Role.",
+      "1. Type their email address (Gmail or another address that has a Google account) and choose the Role.",
       "2. JC: choose their Jamiats, then their Jamaats. Jamaat Coordinator: choose their one Jamaat (a Jamaat has at most one Coordinator).",
       "3. Tick Form tester if they should fill Forms while they are in Testing.",
-      "4. Save. They sign in with Google using that Gmail.",
-      "Edit or Delete are on each user's row. A deleted user can't sign in; the same Gmail can be added again later.",
+      "4. Save. They sign in with Google using that address.",
+      "Edit or Delete are on each user's row. A deleted user can't sign in; the same address can be added again later.",
     ],
   },
   bulk_users: {
@@ -34,8 +34,8 @@ const TOPICS = {
     about: "add many users at once from an Excel file (bulk upload, sample file)",
     text: () => [
       "**Add many users from Excel** (Users page → Add many users from Excel → Bulk upload)",
-      "1. Click **Download sample file**. Fill the sheet **Users**, one row per person: **Gmail**, **Role** (dropdown), **Jamiats**, **Jamaats**, **Form tester** (Yes / No).",
-      "2. JC: Jamiat names (or All) and the Jamaat names inside them; leave Jamaats empty (or All) for every Jamaat of those Jamiats. Jamaat Coordinator: their one Jamaat (write “Jamiat / Jamaat” if the name is in two Jamiats). Saheb, Super Admin, Media: only Gmail and Role.",
+      "1. Click **Download sample file**. Fill the sheet **Users**, one row per person: **Email**, **Role** (dropdown), **Jamiats**, **Jamaats**, **Form tester** (Yes / No).",
+      "2. JC: Jamiat names (or All) and the Jamaat names inside them; leave Jamaats empty (or All) for every Jamaat of those Jamiats. Jamaat Coordinator: their one Jamaat (write “Jamiat / Jamaat” if the name is in two Jamiats). Saheb, Super Admin, Media: only Email and Role.",
       "3. Separate several names with ; or put each on a new line. Copy exact spellings from the sheet **Jamiats and Jamaats**; capitals and extra spaces don't matter.",
       "4. Click **Choose Excel file**. Every row is checked first (nothing is saved): Ready, or the reason it can't be added.",
       "5. Click **Add N users**: only the Ready rows are added. Fix the other rows and choose the file again; rows already added say “Already added”.",
@@ -141,7 +141,7 @@ const TOPICS = {
     about: "upload or change a report format (PDF)",
     text: () => [
       "**Report formats** (Reports → Formats; Media can do this too)",
-      "Upload a one-page PDF: borders and background, a box with the word **Image** where each photo goes, the words **Jamiat** and **Jamaat** where the names go, and optionally **Title**, **Date** and a box with **Description**. Each photo fills its Image box like a frame in Canva (the photo size in mm is used only where the word Image has no box around it). Download the sample PDF to check it.",
+      "Upload a PDF of the report's page: borders and background, a box with the word **Image** where each photo goes, the words **Jamiat** and **Jamaat** where the names go, and optionally **Category**, **Title**, **Date** and a box with **Description**. The categories' Lisan ud Dawat names are typed in Reports → Report settings. Each photo fills its Image box like a frame in Canva (the photo size in mm is used only where the word Image has no box around it). The PDF may have more pages after the first: the same design with fewer Jamaats (e.g. with a closing line), used for the report's last page when that many are left. Download the sample PDF to check it.",
     ],
   },
   masters: {

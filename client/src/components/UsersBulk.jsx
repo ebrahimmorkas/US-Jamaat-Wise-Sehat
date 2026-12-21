@@ -49,7 +49,7 @@ export default function UsersBulk({ onAdded, onAuthFail }) {
       <div className="panel-head">
         <div>
           <h2>Add many users from Excel</h2>
-          <p>Download the sample, fill one row per person (Gmail, Role, and for JCs / Jamaat Coordinators their Jamiats / Jamaats), then choose the file. Every row is checked before anything is added.</p>
+          <p>Download the sample, fill one row per person (Email, Role, and for JCs / Jamaat Coordinators their Jamiats / Jamaats), then choose the file. Every row is checked before anything is added.</p>
         </div>
         {!open && <button type="button" className="btn btn-ghost" onClick={() => setOpen(true)}><UploadIcon /><span>Bulk upload</span></button>}
       </div>
@@ -81,7 +81,7 @@ export default function UsersBulk({ onAdded, onAuthFail }) {
               )}
               <div className="data-scroll bulk-scroll">
                 <table className="data-table compact">
-                  <thead><tr><th>Row</th><th>Gmail</th><th>Role</th><th>Assigned</th><th>Result</th></tr></thead>
+                  <thead><tr><th>Row</th><th>Email</th><th>Role</th><th>Assigned</th><th>Result</th></tr></thead>
                   <tbody>
                     {rows.map((r) => (
                       <tr key={r.row} className={r.ok ? "" : "is-bad"}>

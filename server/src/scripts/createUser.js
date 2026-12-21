@@ -1,4 +1,4 @@
-// Add a Saheb or Super Admin by Gmail (they sign in with that Google account).
+// Add a Saheb or Super Admin by email address (they sign in with that Google account).
 // Use it once for the first Super Admin; after that, users are added on the Super Admin "Users" page.
 //   npm run user:create -- --email name@gmail.com --role superadmin
 //   npm run user:create -- --email name@gmail.com --role saheb
@@ -6,7 +6,7 @@
 const { connectDb, mongoose } = require("../db");
 const User = require("../models/User");
 const AuditLog = require("../models/AuditLog");
-const { parseGmail } = require("../lib/gmail");
+const { parseEmail } = require("../lib/email");
 
 const arg = (name) => {
   const i = process.argv.indexOf(`--${name}`);
@@ -15,7 +15,7 @@ const arg = (name) => {
 
 (async () => {
   const role = arg("role") || "superadmin";
-  const g = parseGmail(arg("email"));
+  const g = parseEmail(arg("email"));
   if (g.error || !["saheb", "superadmin"].includes(role)) {
     console.error("Usage: npm run user:create -- --email name@gmail.com --role superadmin|saheb");
     if (g.error) console.error(g.error);

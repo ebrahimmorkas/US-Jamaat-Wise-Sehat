@@ -94,7 +94,7 @@ const ACTION_LABELS = {
 };
 const ROLE_LABELS = { saheb: "Saheb", superadmin: "Super Admin", jc: "JC", jamaat_coordinator: "Jamaat Coordinator", media: "Media" };
 const REASONS = {
-  not_registered: "Gmail not registered",
+  not_registered: "Email not registered",
   inactive: "account deactivated",
   deleted: "account deleted (status D)",
   google_verify_failed: "Google sign-in could not be verified",

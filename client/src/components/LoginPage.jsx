@@ -19,7 +19,7 @@ function loadGoogleScript() {
   return gsiPromise;
 }
 
-// Sign-in page: Google only. Only Gmail addresses added by the Super Admin can get in.
+// Sign-in page: Google only. Only email addresses added by the Super Admin can get in.
 export default function LoginPage({ onGoogle, onDev, message, theme, onToggleTheme }) {
   const [cfg, setCfg] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -130,7 +130,7 @@ export default function LoginPage({ onGoogle, onDev, message, theme, onToggleThe
             <div className="eyebrow">Local testing only</div>
             <div className="dev-row">
               <input className="input" type="email" placeholder="registered@gmail.com" value={devEmail}
-                onChange={(e) => setDevEmail(e.target.value)} aria-label="Gmail to sign in as" disabled={busy} />
+                onChange={(e) => setDevEmail(e.target.value)} aria-label="Email to sign in as" disabled={busy} />
               <button type="submit" className="btn btn-primary" disabled={busy}>Sign in as</button>
             </div>
           </form>

@@ -13,7 +13,7 @@ const ExcelJS = require("exceljs");
 const User = require("../models/User");
 const Jamiat = require("../models/Jamiat");
 const Jamaat = require("../models/Jamaat");
-const { parseGmail } = require("../lib/gmail");
+const { parseEmail } = require("../lib/email");
 const { notDeleted } = require("../lib/softDelete");
 const { InputError } = require("../lib/validate");
 
@@ -23,7 +23,7 @@ const ROLE_WORDS = {
   superadmin: "superadmin", admin: "superadmin", saheb: "saheb", sahebo: "saheb",
   jc: "jc", jamiatcoordinator: "jc", jamaatcoordinator: "jamaat_coordinator", coordinator: "jamaat_coordinator", media: "media",
 };
-const HEADERS = ["Gmail", "Role", "Jamiats", "Jamaats", "Form tester"];
+const HEADERS = ["Email", "Role", "Jamiats", "Jamaats", "Form tester"];
 
 const key = (s) => String(s || "").normalize("NFKC").replace(/\s+/g, " ").trim().toLowerCase();
 const list = (s) => String(s || "").split(/[;\n\r]+/).map((x) => x.replace(/\s+/g, " ").trim()).filter(Boolean);
@@ -65,7 +65,7 @@ async function readFile(buffer) {
     });
     if (found.email) { head = r; Object.assign(cols, found); }
   }
-  if (!head) throw new InputError(`No "Gmail" column was found. Use the sample file: its first row is ${HEADERS.join(", ")}.`);
+  if (!head) throw new InputError(`No "Email" column was found. Use the sample file: its first row is ${HEADERS.join(", ")}.`);
   if (!cols.role) throw new InputError("No \"Role\" column was found. Use the sample file.");
   const rows = [];
   for (let r = head + 1; r <= ws.rowCount; r++) {
@@ -138,8 +138,8 @@ async function plan(rows) {
   for (const r of rows) {
     const res = { row: r.row, email: r.email.toLowerCase(), role: "", roleLabel: r.role, access: "", tester: false, ok: false, error: "", note: "" };
     const fail = (msg) => { res.error = msg; out.push(res); };
-    const g = parseGmail(r.email);
-    if (g.error) { fail(r.email ? g.error : "Gmail is empty."); continue; }
+    const g = parseEmail(r.email);
+    if (g.error) { fail(r.email ? g.error : "Email is empty."); continue; }
     res.email = g.email;
     const role = ROLE_WORDS[key(r.role).replace(/[^a-z]/g, "")];
     if (!role) { fail(r.role ? `Unknown role "${r.role}". Use Super Admin, Saheb, JC, Jamaat Coordinator or Media.` : "Role is empty."); continue; }
@@ -149,7 +149,7 @@ async function plan(rows) {
     if (t && !["yes", "no", "y", "n", "true", "false", "1", "0"].includes(t)) { fail(`Form tester must be Yes or No (not "${r.tester}").`); continue; }
     res.tester = ["yes", "y", "true", "1"].includes(t);
     if (taken.has(g.emailKey)) { fail(`Already added (${taken.get(g.emailKey).email}).`); continue; }
-    if (inFile.has(g.emailKey)) { fail(`Same Gmail as row ${inFile.get(g.emailKey)}.`); continue; }
+    if (inFile.has(g.emailKey)) { fail(`Same email as row ${inFile.get(g.emailKey)}.`); continue; }
 
     const data = { role, email: g.email, emailKey: g.emailKey, isTester: res.tester };
     const jtItems = list(r.jamiats);
@@ -222,7 +222,7 @@ async function sampleBook() {
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet("Users", { views: [{ state: "frozen", ySplit: 1 }] });
   ws.columns = [
-    { header: "Gmail", key: "email", width: 34 }, { header: "Role", key: "role", width: 22 },
+    { header: "Email", key: "email", width: 34 }, { header: "Role", key: "role", width: 22 },
     { header: "Jamiats", key: "jamiats", width: 36 }, { header: "Jamaats", key: "jamaats", width: 48 }, { header: "Form tester", key: "tester", width: 13 },
   ];
   const head = ws.getRow(1);
@@ -235,7 +235,7 @@ async function sampleBook() {
     ws.getCell(`D${r}`).alignment = { wrapText: true, vertical: "top" };
   }
 
-  // Examples use real names (so they can be checked), but the Gmails are made up.
+  // Examples use real names (so they can be checked), but the emails are made up.
   const jts = P.jts.filter((j) => j.isActive && (P.activeIn.get(String(j._id)) || []).length).sort((a, b) => a.name.localeCompare(b.name));
   const jt1 = jts[0], jt2 = jts[1] || jts[0];
   const jm = (jt, i) => ((P.activeIn.get(String(jt._id)) || []).slice().sort((a, b) => a.name.localeCompare(b.name))[i] || {}).name || "";
@@ -245,7 +245,7 @@ async function sampleBook() {
     ["", "Fill the sheet \"Users\": one row per person, then upload this file on the Users page (Add many users from Excel)."],
     ["", "You see every row checked first. Only the rows that are OK are added; the others are listed with the reason."],
     ["", ""],
-    ["Gmail", "Required. The person's Gmail address (they sign in with this Google account)."],
+    ["Email", "Required. The address of the person's Google account (they sign in with it): Gmail, or another address, e.g. name@umoorsehhat.com."],
     ["Role", "Required. One of: Super Admin, Saheb, JC, Jamaat Coordinator, Media."],
     ["Jamiats", "JC: the Jamiats they work for, separated by ; (semicolon) or one per line. \"All\" = every active Jamiat."],
     ["", "Jamaat Coordinator: optional, the Jamiat of their Jamaat (only needed when two Jamaats have the same name)."],
@@ -257,7 +257,7 @@ async function sampleBook() {
     ["", ""],
     ["Names", "Write Jamiat and Jamaat names as on the sheet \"Jamiats and Jamaats\" (capitals and extra spaces don't matter)."],
     ["", ""],
-    ["Examples", "(made-up Gmails; don't copy these rows into \"Users\")"],
+    ["Examples", "(made-up emails; don't copy these rows into \"Users\")"],
   ];
   lines.forEach((l) => how.addRow(l));
   how.getRow(1).font = { bold: true, size: 14 };

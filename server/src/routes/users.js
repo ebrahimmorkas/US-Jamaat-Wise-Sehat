@@ -1,4 +1,4 @@
-// Users (Super Admin only). Every user = a Gmail address + a role; they sign in with that Google account.
+// Users (Super Admin only). Every user = an email address (Gmail or any other) + a role; they sign in with that Google account.
 //   jc         also has the Jamiats / Jamaats they may fill
 //   saheb      dashboard
 //   superadmin this portal
@@ -13,7 +13,7 @@ const User = require("../models/User");
 const { ROLES } = require("../models/User");
 const Session = require("../models/Session");
 const { audit, diff } = require("../services/audit");
-const { parseGmail } = require("../lib/gmail");
+const { parseEmail } = require("../lib/email");
 const { parseAssignment, countAllAccess, grantToAllAccess, accessChanges } = require("../services/access");
 const Jamiat = require("../models/Jamiat");
 const Jamaat = require("../models/Jamaat");
@@ -28,7 +28,7 @@ router.use(requireAuth, requireRole("superadmin"), (req, res, next) => {
   next();
 });
 
-const DUPLICATE = "This Gmail is already added (Gmail ignores dots and “+…”, so it may be written differently).";
+const DUPLICATE = "This email address is already added (Gmail ignores dots and “+…”, so it may be written differently).";
 const out = (u) => ({
   id: String(u._id),
   role: u.role,
@@ -47,12 +47,12 @@ const out = (u) => ({
 });
 const sameSet = (a, b) => a.length === b.length && a.every((x) => b.includes(x));
 const ROLE_LABELS = { jc: "JC", saheb: "Saheb", superadmin: "Super Admin", jamaat_coordinator: "Jamaat Coordinator", media: "Media" };
-const USER_FIELDS = [["email", "Gmail"], ["role", "Role", (r) => (r ? ROLE_LABELS[r] || r : r)], ["isActive", "Active"], ["isTester", "Form tester"]];
+const USER_FIELDS = [["email", "Email"], ["role", "Role", (r) => (r ? ROLE_LABELS[r] || r : r)], ["isActive", "Active"], ["isTester", "Form tester"]];
 const userTarget = (u) => ({ type: "user", id: String(u._id), label: u.email || u.username });
 const accessOf = (u) => ({ jamiats: (u.jamiats || []).map(String), jamaats: (u.jamaats || []).map(String) });
 
-function gmailOrThrow(input) {
-  const g = parseGmail(input);
+function emailOrThrow(input) {
+  const g = parseEmail(input);
   if (g.error) throw new InputError(g.error);
   return g;
 }
@@ -65,8 +65,8 @@ async function findUser(id) {
   if (!u) throw new InputError("User not found.", 404);
   return u;
 }
-// A Gmail used by another user who isn't deleted (a deleted user's Gmail can be added again as a new user).
-async function checkGmailFree(emailKey, exceptId) {
+// An address used by another user who isn't deleted (a deleted user's can be added again as a new user).
+async function checkEmailFree(emailKey, exceptId) {
   if (await User.exists({ emailKey, ...notDeleted(), ...(exceptId ? { _id: { $ne: exceptId } } : {}) })) throw new InputError(DUPLICATE, 409);
 }
 // Jamaat Coordinator: exactly one active Jamaat, and no other (not deleted) Coordinator for it.
@@ -192,8 +192,8 @@ router.post("/", async (req, res, next) => {
   try {
     const body = req.body || {};
     const role = roleOrThrow(body.role || "jc");
-    const { email, emailKey } = gmailOrThrow(body.email);
-    await checkGmailFree(emailKey);
+    const { email, emailKey } = emailOrThrow(body.email);
+    await checkEmailFree(emailKey);
     const access = role === "jc" ? await parseAssignment(body) : {};
     if (role === "jamaat_coordinator") access.jamaat = (await coordinatorJamaat(body.jamaat))._id;
     const isTester = testerFlag(body.isTester) || false;
@@ -223,9 +223,9 @@ router.patch("/:id", async (req, res, next) => {
     });
 
     if ("email" in body) {
-      const { email, emailKey } = gmailOrThrow(body.email);
+      const { email, emailKey } = emailOrThrow(body.email);
       if (email !== u.email) {
-        await checkGmailFree(emailKey, u._id);
+        await checkEmailFree(emailKey, u._id);
         changes.email = { from: u.email || null, to: email };
         u.email = email;
         u.emailKey = emailKey;
@@ -267,7 +267,7 @@ router.patch("/:id", async (req, res, next) => {
       u.isActive = body.isActive;
     }
     await u.save();
-    // Role, Gmail or status changed: sign this user out everywhere.
+    // Role, email or status changed: sign this user out everywhere.
     if (changes.role || changes.email || (changes.isActive && !u.isActive)) {
       await Session.updateMany({ user: u._id, revokedAt: null }, { $set: { revokedAt: new Date(), revokeReason: "changed_by_superadmin" } });
       realtime.disconnectUser(u._id); // and close their live connections
