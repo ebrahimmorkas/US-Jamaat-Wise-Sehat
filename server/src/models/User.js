@@ -1,7 +1,7 @@
 const { mongoose } = require("../db");
 const { softDeleteFields } = require("../lib/softDelete");
 
-// Everyone signs in with Google. Only Gmail addresses added by a Super Admin can sign in.
+// Everyone signs in with Google. Only email addresses added by a Super Admin can sign in.
 //   saheb      -> Sahebo dashboard
 //   superadmin -> Super Admin portal (users, masters, portal fields)
 //   jc         -> JC (Jamiat Coordinator) portal, only for the Jamiats / Jamaats assigned to them
@@ -12,7 +12,7 @@ const userSchema = new mongoose.Schema(
   {
     role: { type: String, enum: ROLES, required: true },
 
-    // Gmail address as typed (lowercase) and its canonical form used for sign-in and to block duplicates:
+    // Email address as typed (lowercase) and its canonical form used for sign-in and to block duplicates:
     // Gmail ignores dots and "+anything", so a.b+x@gmail.com and ab@gmail.com are the same inbox.
     email: { type: String, lowercase: true, trim: true, maxlength: 120 },
     emailKey: { type: String, select: false },

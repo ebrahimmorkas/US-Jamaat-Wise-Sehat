@@ -6,8 +6,8 @@ import { confirmDialog } from "./components/ConfirmDialog";
 import { AuthError, createUser, deleteUser, isServerStarting, mastersList, updateUser, usersList } from "./lib/api";
 import { deletedLine, lower, plural } from "./lib/helpers";
 
-// Quick check in the browser; the server does the full Gmail check.
-const looksLikeGmail = (v) => /^[^\s@]+@(gmail|googlemail)\.com$/i.test(v.trim());
+// Quick check in the browser; the server does the full check.
+const looksLikeEmail = (v) => /^[^\s@]+@[^\s@.]+(\.[^\s@.]+)+$/i.test(v.trim());
 const fmtDate = (d) => new Date(d).toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" });
 const ROLES = [
   { key: "jc", label: "JC", hint: "Fills the JC portal for the Jamiats / Jamaats assigned below" },
@@ -18,7 +18,7 @@ const ROLES = [
 ];
 const roleLabel = (k) => (ROLES.find((r) => r.key === k) || { label: k }).label;
 
-// Super Admin: every user = a Gmail address + a role (JCs also get Jamiats / Jamaats).
+// Super Admin: every user = an email address + a role (JCs also get Jamiats / Jamaats).
 // They sign in with that Google account.
 export default function Users({ onAuthExpired }) {
   const [users, setUsers] = useState(null);
@@ -110,7 +110,7 @@ export default function Users({ onAuthExpired }) {
   const submit = async (e) => {
     e.preventDefault();
     const email = form.email.trim().toLowerCase();
-    if (!looksLikeGmail(email)) return setMsg({ type: "error", text: "Enter a Gmail address (ending in @gmail.com)." });
+    if (!looksLikeEmail(email)) return setMsg({ type: "error", text: "Enter a valid email address, e.g. name@gmail.com." });
     const body = { email, role: form.role, isTester: !!form.isTester };
     if (isCoord) {
       if (!form.jamaat) return setMsg({ type: "error", text: "Choose the Jamaat this Coordinator is for." });
@@ -170,7 +170,7 @@ export default function Users({ onAuthExpired }) {
   const remove = async (u) => {
     if (!(await confirmDialog({
       tone: "danger", title: `Delete ${who(u)}?`, confirmText: "Delete",
-      message: "They are signed out at once and can't sign in.\n\nThey get status D (deleted) in the database and can't be restored. The same Gmail can be added again as a new user.",
+      message: "They are signed out at once and can't sign in.\n\nThey get status D (deleted) in the database and can't be restored. The same address can be added again as a new user.",
     }))) return;
     act(() => deleteUser(u.id), `Deleted ${who(u)}.`).then((ok) => ok && form.id === u.id && setForm(newForm()));
   };
@@ -201,7 +201,7 @@ export default function Users({ onAuthExpired }) {
       <section className="page-head">
         <div className="page-title">
           <h1>Users</h1>
-          <p className="page-sub">Everyone signs in with Google. Only the Gmail addresses listed here can sign in. {plural(countOf("jc"), "JC")} · {plural(countOf("saheb"), "Saheb")} · {plural(countOf("superadmin"), "Super Admin")} · {plural(countOf("jamaat_coordinator"), "Jamaat Coordinator")} · {countOf("media")} Media.</p>
+          <p className="page-sub">Everyone signs in with Google. Only the email addresses listed here can sign in. {plural(countOf("jc"), "JC")} · {plural(countOf("saheb"), "Saheb")} · {plural(countOf("superadmin"), "Super Admin")} · {plural(countOf("jamaat_coordinator"), "Jamaat Coordinator")} · {countOf("media")} Media.</p>
         </div>
       </section>
 
@@ -216,7 +216,7 @@ export default function Users({ onAuthExpired }) {
         </div>
         <form className={`user-form${isJc ? "" : " no-access"}`} onSubmit={submit}>
           <label className="field">
-            <span className="field-label">Gmail address</span>
+            <span className="field-label">Email address (of their Google account)</span>
             <input className="input" type="email" inputMode="email" autoComplete="off" placeholder="name@gmail.com"
               value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} maxLength={120} />
           </label>
@@ -273,7 +273,7 @@ export default function Users({ onAuthExpired }) {
           </div>
         </div>
         <div className="add-line users-tools">
-          <input className="input" type="search" placeholder="Search Gmail or name…" value={query}
+          <input className="input" type="search" placeholder="Search email or name…" value={query}
             onChange={(e) => setQuery(e.target.value)} aria-label="Search users" />
           <select className="role-filter" value={roleFilter} onChange={(e) => setRoleFilter(e.target.value)} aria-label="Filter by role">
             <option value="">All roles</option>
@@ -283,7 +283,7 @@ export default function Users({ onAuthExpired }) {
         <div className="table-wrap">
           <table className="master-table users-table card-rows">
             <thead>
-              <tr><th>#</th><th>Gmail</th><th>Role</th><th>Status</th><th>Assigned</th><th>Last sign-in</th><th /></tr>
+              <tr><th>#</th><th>Email</th><th>Role</th><th>Status</th><th>Assigned</th><th>Last sign-in</th><th /></tr>
             </thead>
             <tbody>
               {shown.map((u, i) => {
@@ -294,7 +294,7 @@ export default function Users({ onAuthExpired }) {
                     <td className="idx">{i + 1}</td>
                     <td className="cell-main">
                       {u.email ? <span className="jm-name">{u.email}</span> : (
-                        <span className="no-gmail">No Gmail yet ({u.username}) — <b>can't sign in</b>. Click Edit to add one.</span>
+                        <span className="no-gmail">No email yet ({u.username}) — <b>can't sign in</b>. Click Edit to add one.</span>
                       )}
                       {u.name && <small className="user-sub">{u.name}</small>}
                       {self && <small className="user-sub">(you)</small>}

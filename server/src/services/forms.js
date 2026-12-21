@@ -3,7 +3,7 @@
 const crypto = require("crypto");
 const config = require("../config");
 const { InputError } = require("../lib/validate");
-const { parseGmail } = require("../lib/gmail");
+const { parseEmail } = require("../lib/email");
 const { parsePhoneNumberFromString } = require("libphonenumber-js/min");
 
 // ---------- Field types ----------
@@ -395,7 +395,7 @@ const personalLink = (code, email) => `${formLink(code)}?t=${personalToken(code,
 /** Same person however the address is written (Gmail ignores dots and "+…"). */
 function emailKeyOf(email) {
   const e = String(email || "").trim().toLowerCase();
-  const g = parseGmail(e);
+  const g = parseEmail(e);
   return g.error ? e : g.emailKey;
 }
 
