@@ -357,7 +357,10 @@ async function photosOf(req, form, opts = {}) {
         const c = catOf.get(cid);
         // the description: the activity's (now), with its variables filled from this activity's answers (else the
         // answers asked once in the form); a blank answer -> the variable's fallback
+        const text = descOf.get(String(e.activity)) || "";
         const valueOf = (v) => {
+          // {jamaat}: its name in the description's language (English when the report's font can't show it)
+          if (v.id === AT.JAMAAT.id) return AT.HAS_LISAN.test(text) && j.nameAr && !R.missingLetters(j.nameAr).length ? j.nameAr : j.name;
           for (const f of tagged) {
             if (f.variable !== v.id) continue;
             const t = AT.answerText(f.perActivity ? (e.answers || {})[f.key] : r.answers[f.key]);
@@ -367,7 +370,7 @@ async function photosOf(req, form, opts = {}) {
         };
         const pl = make(j, `${r._id}:${e.id}`, {
           activity: e.name || "", category: e.categoryName || (c && c.name) || "", categoryId: cid,
-          autoDescription: e.activity && descOf.get(String(e.activity)) ? AT.fill(descOf.get(String(e.activity)), vars, valueOf) : "",
+          autoDescription: e.activity && text ? AT.fill(text, vars, valueOf) : "",
         });
         acts.push(pl);
         actOf.set(e.id, pl);
@@ -582,7 +585,7 @@ const langOf = (v) => (v === "en" ? "en" : "lud");
 function checkLetters(text, what, lang = "lud") {
   if (lang === "en") {
     const bad = R.missingLatin(text);
-    if (bad.length) throw new InputError(`${what} is set to English, but it has ${bad.slice(0, 8).join(" ")}. Choose Lisan ud Dawat for text in Lisan ud Dawat or Arabic.`);
+    if (bad.length) throw new InputError(`${what} is set to English, but it has ${bad.slice(0, 8).join(" ")}. Choose Lisan ud Dawat for text in Lisan ud Dawat.`);
     return;
   }
   const bad = R.missingLetters(text);

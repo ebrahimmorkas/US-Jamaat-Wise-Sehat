@@ -52,7 +52,7 @@ export default function ActivitiesBulk({ onAdded, onAuthFail }) {
       <div className="panel-head">
         <div>
           <h2>Add many activities from Excel</h2>
-          <p>Download the sample, fill one row per activity (Activity Name, Description, Category; English or Arabic), then choose the file. Every row is checked before anything is added.</p>
+          <p>Download the sample, fill one row per activity (Activity Name, Description, Category; English or Lisan ud Dawat), then choose the file. Every row is checked before anything is added.</p>
         </div>
         {!open && <button type="button" className="btn btn-ghost" onClick={() => setOpen(true)}><UploadIcon /><span>Bulk upload</span></button>}
       </div>

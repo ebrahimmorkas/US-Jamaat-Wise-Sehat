@@ -47,7 +47,7 @@ const TOPICS = {
     about: "the Activities page: add, edit or delete an activity (name, description, category), or add many from Excel",
     text: (role) => [
       `**Activities** (${role === "jc" ? "JC Portal" : "Super Admin"} → Activities; the Super Admin and JCs share one list)`,
-      "1. **Add an activity**: type the **Activity Name** and **Description** (English or Arabic), choose the **Category** (Tibb, Riyadah, Nazafat or Project), then **Add activity**. The same name can't be used twice in one category.",
+      "1. **Add an activity**: type the **Activity Name** and **Description** (English or Lisan ud Dawat), choose the **Category** (Tibb, Riyadah, Nazafat or Project), then **Add activity**. The same name can't be used twice in one category.",
       "2. **Edit** or **Delete** are on each row of All activities. A deleted activity can't be restored; the same name can be added again.",
       "3. **Many from Excel**: Add many activities from Excel → Bulk upload → **Download sample file**. Fill the sheet **Activities** (Activity Name, Description, Category from the dropdown), one row per activity.",
       "4. **Choose Excel file**: every row is checked first (nothing saved) and you see how many rows failed and why (e.g. a category that isn't Tibb, Riyadah, Nazafat or Project, an empty name, a name already there). A failed row doesn't stop the others.",
@@ -146,10 +146,10 @@ const TOPICS = {
   },
   masters: {
     roles: ["superadmin"],
-    about: "Jamiats and Jamaats: add, edit, Arabic names, Mauze Type, houses",
+    about: "Jamiats and Jamaats: add, edit, Lisan ud Dawat names, Mauze Type, houses",
     text: () => [
-      "**Masters page**: add or edit Jamiats and Jamaats (name, Arabic name for reports, Mauze Type, houses, children, active).",
-      "Tick “Only Jamaats without an Arabic name” to see the ones still missing it. Inactive Jamiats / Jamaats are left out of the forms and lists; deleting removes them.",
+      "**Masters page**: add or edit Jamiats and Jamaats (name, Lisan ud Dawat name for reports, Mauze Type, houses, children, active).",
+      "Tick “Only Jamaats without a Lisan ud Dawat name” to see the ones still missing it. Inactive Jamiats / Jamaats are left out of the forms and lists; deleting removes them.",
     ],
   },
   settings: {
@@ -193,7 +193,7 @@ const WORDS = [
   ["form_status", [["who", "filled"], ["which", "filled"], ["filled", "form"], ["jamaat", "status"], ["responses"], ["response"]]],
   ["create_form", [["copy", "form"], ["clone", "form"], ["duplicate", "form"], ["create", "form"], ["new", "form"], ["make", "form"], ["build", "form"], ["publish"], ["testing"]]],
   ["add_user", [["add", "user"], ["delete", "user"], ["edit", "user"], ["new", "user"]]],
-  ["masters", [["arabic"], ["masters"], ["add", "jamaat"], ["add", "jamiat"]]],
+  ["masters", [["arabic"], ["lisan", "name"], ["masters"], ["add", "jamaat"], ["add", "jamiat"]]],
   ["settings", [["storage"], ["settings"]]],
   ["roles", [["roles"], ["role"], ["media"], ["coordinator"], ["tester"]]],
 ];

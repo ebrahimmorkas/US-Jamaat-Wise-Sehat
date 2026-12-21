@@ -106,7 +106,7 @@ export default function JcDashboard({ user, onSignOut, onAuthExpired, theme, onT
   useEffect(() => () => { clearTimeout(timer.current); clearTimeout(retryTimer.current); }, []);
   useEffect(() => {
     const before = document.title;
-    document.title = "JC Dashboard · Umoor Sehhat";
+    document.title = "JC Dashboard · Activity Followup";
     return () => { document.title = before; };
   }, []);
 

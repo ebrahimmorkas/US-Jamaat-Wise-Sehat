@@ -25,6 +25,7 @@ const {
   PDFDocument, PDFName, PDFDict, PDFArray, PDFStream, PDFRawStream, PDFRef, PDFNumber,
   decodePDFRawStream, StandardFonts, rgb, degrees,
   pushGraphicsState, popGraphicsState, rectangle, clip, endPath, moveTo, lineTo, appendBezierCurve, closePath,
+  PDFHexString, beginText, endText, setFillingColor, setFontAndSize, setTextMatrix, showText,
 } = require("pdf-lib");
 const fs = require("fs");
 const path = require("path");
@@ -38,10 +39,53 @@ const BUILTIN_FONT_NAME = process.env.REPORT_ARABIC_FONT ? path.basename(ARABIC_
 let measuring; // fonts for the Arrange photos preview (measuring only, nothing is saved); made again when the font changes
 let builtin; // { bytes, kit, name } | null
 let custom = null; // the font set on Report settings: { bytes, kit, name }
+/**
+ * The font with every letter at an even position in its file. Some fonts (Kanz al-Lulu) have letters at odd positions,
+ * and the PDF library then cuts them wrongly when it puts only the used letters in a PDF: they print as blanks.
+ * A font that is fine already (or has no TrueType letters) is returned as it is.
+ */
+function evenLetters(input) {
+  const b = Buffer.from(input);
+  const tables = [];
+  for (let i = 0; i < b.readUInt16BE(4); i++) {
+    const at = 12 + i * 16;
+    tables.push({ tag: b.toString("latin1", at, at + 4), sum: b.readUInt32BE(at + 4), data: b.subarray(b.readUInt32BE(at + 8), b.readUInt32BE(at + 8) + b.readUInt32BE(at + 12)) });
+  }
+  const t = (tag) => tables.find((x) => x.tag === tag);
+  const [head, loca, glyf] = [t("head"), t("loca"), t("glyf")];
+  if (!head || !loca || !glyf || head.data.readInt16BE(50) !== 1) return b; // (short positions are always even)
+  const pos = Array.from({ length: loca.data.length >> 2 }, (_, i) => loca.data.readUInt32BE(i * 4));
+  if (pos.every((p) => p % 2 === 0)) return b;
+  const parts = [], newLoca = Buffer.alloc(loca.data.length);
+  let size = 0;
+  pos.forEach((p, i) => {
+    newLoca.writeUInt32BE(size, i * 4);
+    if (i + 1 >= pos.length) return;
+    const g = glyf.data.subarray(p, pos[i + 1]), pad = (4 - (g.length % 4)) % 4;
+    parts.push(g, Buffer.alloc(pad));
+    size += g.length + pad;
+  });
+  const sumOf = (d) => { let n = 0; for (let i = 0; i < d.length; i += 4) n = (n + (((d[i] << 24) | ((d[i + 1] || 0) << 16) | ((d[i + 2] || 0) << 8) | (d[i + 3] || 0)) >>> 0)) >>> 0; return n; };
+  glyf.data = Buffer.concat(parts); glyf.sum = sumOf(glyf.data);
+  loca.data = newLoca; loca.sum = sumOf(newLoca);
+  const dir = Buffer.from(b.subarray(0, 12 + tables.length * 16));
+  const out = [dir];
+  let at = dir.length;
+  tables.forEach((x, i) => {
+    dir.writeUInt32BE(x.sum, 12 + i * 16 + 4);
+    dir.writeUInt32BE(at, 12 + i * 16 + 8);
+    dir.writeUInt32BE(x.data.length, 12 + i * 16 + 12);
+    const pad = (4 - (x.data.length % 4)) % 4;
+    out.push(x.data, Buffer.alloc(pad));
+    at += x.data.length + pad;
+  });
+  return Buffer.concat(out);
+}
+const readFont = (input, name) => { const bytes = evenLetters(input); return { bytes, kit: fontkit.create(bytes), name }; };
 function arabicFont() {
   if (custom) return custom;
   if (builtin === undefined) {
-    try { const bytes = fs.readFileSync(ARABIC_FONT); builtin = { bytes, kit: fontkit.create(bytes), name: BUILTIN_FONT_NAME }; } catch {
+    try { builtin = readFont(fs.readFileSync(ARABIC_FONT), BUILTIN_FONT_NAME); } catch {
       builtin = null;
       console.warn(`[reports] Arabic font not found (${ARABIC_FONT}): reports show English names`);
     }
@@ -50,7 +94,7 @@ function arabicFont() {
 }
 /** The font set on Report settings (bytes of a .ttf / .otf), or null = the built-in one. */
 function setArabicFont(bytes, name) {
-  custom = bytes ? { bytes, kit: fontkit.create(bytes), name: name || "Uploaded font" } : null;
+  custom = bytes ? readFont(bytes, name || "Uploaded font") : null;
   measuring = undefined; // the preview's fonts are made again
 }
 // Letter sizes set on Report settings (pt): Jamaat names, descriptions. null = the size of the word in the format.
@@ -107,6 +151,24 @@ function rtlRuns(line) {
   return runs.map((r) => ({ ar: r.ar, text: r.ar ? rtlText(r.text) : r.text }));
 }
 const runsWidth = (font, runs, size) => runs.reduce((w, r, i) => w + font.widthOfTextAtSize(r.text, size) + (i ? font.widthOfTextAtSize(" ", size) : 0), 0);
+/**
+ * Draws one run. Some fonts (Kanz al-Lulu, unlike Al-Kanz) say where a mark goes on its letter (the marks of "اْ" and
+ * "دٌ"); the PDF library leaves that out, so those letters are placed one by one here.
+ */
+function drawRun(page, font, text, x, y, size, color) {
+  const { kit } = arabicFont();
+  const { glyphs, positions } = kit.layout(text);
+  if (!positions.some((p) => p.xOffset || p.yOffset)) { page.drawText(text, { x, y, size, font, color }); return; }
+  const codes = font.encodeText(text).asString(); // 4 digits a letter, in the order of glyphs
+  const k = size / kit.unitsPerEm;
+  const ops = [pushGraphicsState(), beginText(), setFillingColor(color), setFontAndSize(page.node.newFontDictionary(font.name, font.ref), size)];
+  glyphs.forEach((g, i) => {
+    const p = positions[i];
+    ops.push(setTextMatrix(1, 0, 0, 1, x + p.xOffset * k, y + p.yOffset * k), showText(PDFHexString.of(codes.slice(i * 4, i * 4 + 4))));
+    x += p.xAdvance * k;
+  });
+  page.pushOperators(...ops, endText(), popGraphicsState());
+}
 /** Draws the runs from the right edge leftwards (first run rightmost). */
 function drawRuns(page, font, runs, right, y, size, color) {
   const space = font.widthOfTextAtSize(" ", size);
@@ -114,7 +176,7 @@ function drawRuns(page, font, runs, right, y, size, color) {
   runs.forEach((r, i) => {
     if (i) x -= space;
     x -= font.widthOfTextAtSize(r.text, size);
-    page.drawText(r.text, { x, y, size, font, color });
+    drawRun(page, font, r.text, x, y, size, color);
   });
 }
 
@@ -920,12 +982,13 @@ function inkOf(ar, runs) {
   const k = 1 / kit.unitsPerEm;
   let top = 0, bottom = 0;
   for (const r of runs) {
-    for (const g of kit.layout(r.text).glyphs) {
-      const b = g.bbox;
-      if (!b || !Number.isFinite(b.maxY) || b.maxY === b.minY) continue;
-      top = Math.max(top, b.maxY * k);
-      bottom = Math.min(bottom, b.minY * k);
-    }
+    const { glyphs, positions } = kit.layout(r.text);
+    glyphs.forEach((g, i) => {
+      const b = g.bbox, up = positions[i].yOffset;
+      if (!b || !Number.isFinite(b.maxY) || b.maxY === b.minY) return;
+      top = Math.max(top, (b.maxY + up) * k);
+      bottom = Math.min(bottom, (b.minY + up) * k);
+    });
   }
   return top > bottom ? { top, bottom } : { top: 0.7, bottom: -0.2 };
 }

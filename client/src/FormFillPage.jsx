@@ -86,7 +86,7 @@ export default function FormFillPage({ id, theme, onToggleTheme }) {
   useEffect(() => {
     const before = document.title;
     const title = (data && data.form.title) || (stop && stop.form && stop.form.title);
-    if (title) document.title = `${title} · Umoor Sehhat`;
+    if (title) document.title = `${title} · Activity Followup`;
     return () => { document.title = before; };
   }, [data, stop]);
 

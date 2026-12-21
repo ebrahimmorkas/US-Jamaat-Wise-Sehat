@@ -74,7 +74,7 @@ const DATASETS = {
     defaults: ["name", "jamaat_count"],
     fields: {
       name: { label: "Jamiat", type: "text" },
-      arabic_name: { label: "Arabic name", type: "text" },
+      arabic_name: { label: "Lisan ud Dawat name", type: "text" },
       jamaat_count: { label: "Jamaats", type: "number" },
       houses: { label: "Total houses", type: "number" },
       children: { label: "Total children", type: "number" },
@@ -88,7 +88,7 @@ const DATASETS = {
   },
   jamaats: {
     label: "Jamaats", one: "Jamaat", roles: ALL,
-    about: "Jamaats (local places): Jamiat, Arabic name, Mauze Type, house count, children, country / time zone, JCs assigned, Jamaat Coordinator, and whether the month's JC form was submitted",
+    about: "Jamaats (local places): Jamiat, Lisan ud Dawat (Arabic) name, Mauze Type, house count, children, country / time zone, JCs assigned, Jamaat Coordinator, and whether the month's JC form was submitted",
     defaults: ["name", "jamiat"],
     fields: {
       name: { label: "Jamaat", type: "text" },
@@ -99,7 +99,7 @@ const DATASETS = {
       jcs: { label: "JCs", type: "list", roles: SAHEB_UP },
       jc_count: { label: "JCs assigned", type: "number", roles: SAHEB_UP },
       coordinator: { label: "Jamaat Coordinator", type: "text" },
-      arabic_name: { label: "Arabic name", type: "text" },
+      arabic_name: { label: "Lisan ud Dawat name", type: "text" },
       country: { label: "Country", type: "text" },
       time_zone: { label: "Time zone", type: "text" },
       submitted: { label: "Form submitted", type: "bool" },

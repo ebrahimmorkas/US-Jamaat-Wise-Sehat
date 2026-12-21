@@ -88,7 +88,7 @@ router.get("/", async (req, res, next) => {
       ActivityVariable.find(notDeleted()).sort({ name: 1 }).lean(),
     ]);
     res.json({
-      variables: vars.map(varOut),
+      variables: vars.map(varOut), // (+ {jamaat}, always there)
       categories: cats.map((c) => ({ id: String(c._id), name: c.name })),
       activities: items.map((a) => out(a, names.get(String(a.category)))),
       limits: { name: NAME_MAX, description: DESCRIPTION_MAX, rows: activityImport.MAX_ROWS },
@@ -180,6 +180,7 @@ function parseVarName(v) {
   const s = String(v == null ? "" : v).trim().replace(/^\{|\}$/g, "").trim().toLowerCase();
   if (!s) throw new InputError("Enter the variable's name.");
   if (!ActivityVariable.NAME_RE.test(s)) throw new InputError("A variable's name: small letters, digits and _ only, starting with a letter (at most 30), e.g. people or people_count.");
+  if (s === AT.JAMAAT.name) throw new InputError("{jamaat} is already there: it is the Jamaat's own name. Choose another name.");
   return s;
 }
 function parseFallback(v) {

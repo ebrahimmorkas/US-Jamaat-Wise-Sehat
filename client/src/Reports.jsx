@@ -1140,7 +1140,7 @@ function ReportSettings({ fail, setMsg }) {
     <>
       <section className="panel rp-add">
         <h2>Lisan ud Dawat font</h2>
-        <p className="field-hint">The font used for everything written in Lisan ud Dawat / Arabic in the reports: Jamaat and Jamiat names, categories, title, date and descriptions. Media's typing boxes on Choose photos use it too, so text looks as it will print. English is written in Helvetica.</p>
+        <p className="field-hint">The font used for everything written in Lisan ud Dawat in the reports: Jamaat and Jamiat names, categories, title, date and descriptions. Media's typing boxes on Choose photos use it too, so text looks as it will print. English is written in Helvetica.</p>
         <div className="rp-font-now">
           <div>
             <b>{s.font.name}</b> {s.font.custom ? <span className="pill good">Uploaded</span> : <span className="pill na">Built-in</span>}
@@ -1155,7 +1155,7 @@ function ReportSettings({ fail, setMsg }) {
           </label>
           {s.font.custom && <button type="button" className="btn btn-ghost" disabled={!!busy} onClick={reset}>{busy === "reset" ? "Changing…" : "Use built-in font (Al-Kanz)"}</button>}
         </div>
-        <p className="field-hint">A .ttf or .otf file with Arabic letters, up to {s.maxFontMb} MB. Text already typed for the old font may need typing again if the new font doesn't have the same letters (the report then shows the English name instead).</p>
+        <p className="field-hint">A .ttf or .otf file with the Lisan ud Dawat letters, up to {s.maxFontMb} MB. Text already typed for the old font may need typing again if the new font doesn't have the same letters (the report then shows the English name instead).</p>
       </section>
 
       <section className="panel rp-add">
