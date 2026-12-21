@@ -42,6 +42,18 @@ const TOPICS = {
       "Up to 2000 rows per file. Each added user is in the activity log.",
     ],
   },
+  activities: {
+    roles: ["superadmin", "jc"],
+    about: "the Activities page: add, edit or delete an activity (name, description, category), or add many from Excel",
+    text: (role) => [
+      `**Activities** (${role === "jc" ? "JC Portal" : "Super Admin"} → Activities; the Super Admin and JCs share one list)`,
+      "1. **Add an activity**: type the **Activity Name** and **Description** (English or Arabic), choose the **Category** (Tibb, Riyadah, Nazafat or Project), then **Add activity**. The same name can't be used twice in one category.",
+      "2. **Edit** or **Delete** are on each row of All activities. A deleted activity can't be restored; the same name can be added again.",
+      "3. **Many from Excel**: Add many activities from Excel → Bulk upload → **Download sample file**. Fill the sheet **Activities** (Activity Name, Description, Category from the dropdown), one row per activity.",
+      "4. **Choose Excel file**: every row is checked first (nothing saved) and you see how many rows failed and why (e.g. a category that isn't Tibb, Riyadah, Nazafat or Project, an empty name, a name already there). A failed row doesn't stop the others.",
+      "5. Click **Add N activities**: the Ready rows are added. Fix the failed rows and upload them again.",
+    ],
+  },
   create_form: {
     roles: ["superadmin"],
     about: "build a Form for Jamaat Coordinators: questions, conditions, dates, publish, close",
@@ -51,6 +63,7 @@ const TOPICS = {
       "2. **When**: the start and end date and time. **Who can fill**: Personal link (recommended), Sign in with Google, or Anyone with the link.",
       "3. **Emails & reminders**: email templates sent automatically after publishing, only to the Jamaats that haven't filled it.",
       "4. **Create form** (it starts as a Draft) → **Move to Testing** (only form testers can fill it) → **Publish**. **Close now** stops it; **Reopen** opens it again.",
+      "**Copy a form**: on the Forms page, **Make a copy** on any form (any status) makes a new Draft with the same settings, questions and emails (no responses). Change what you need, then publish it.",
     ],
   },
   share_form: {
@@ -109,7 +122,8 @@ const TOPICS = {
     text: (role) => [
       `**Generate a report** (Reports page${role === "superadmin" ? " → Generate report" : ""})`,
       `1. Choose a form (one with photo questions) and a format. Change the report's file name if you want.`,
-      `2. Click **Generate**. The format's page is repeated with each Jamaat's names and photos (Jamiat, then Jamaat A–Z)${role === "jc" ? ", only your Jamaats" : ""}; empty places on the last page are left out. You also get a separate PDF of the Jamaats that haven't filled the form.`,
+      `2. Click **Generate**. The format's page is repeated with each Jamaat's names and photos (Jamiat, then Jamaat A–Z)${role === "jc" ? ", only your Jamaats" : ""}; empty places on the last page are left out. Each photo fills its box (cut to the box's shape, like Canva). You also get a separate PDF of the Jamaats that haven't filled the form.`,
+      ...(role === "superadmin" ? ["   Before the report is made, **Arrange photos** shows each Jamaat as it will be in the report: drag a photo to choose the part that shows, use the Zoom slider, and the ◀ ▶ arrows to swap photos; drag a name, Jamiat name or description to move it and use its Size slider (the title and date are arranged once, for every page). Names are fitted inside their box automatically. It saves by itself and is kept for the form; then click **Make the report**."] : []),
       "3. **Generated reports** below lists earlier ones: Generate again, or Download while the file is kept.",
       "Media chooses which photos go in the report, and types its title, date and descriptions.",
     ],
@@ -127,7 +141,7 @@ const TOPICS = {
     about: "upload or change a report format (PDF)",
     text: () => [
       "**Report formats** (Reports → Formats; Media can do this too)",
-      "Upload a one-page PDF: borders and background, a box with the word **Image** where each photo goes, the words **Jamiat** and **Jamaat** where the names go, and optionally **Title**, **Date** and a box with **Description**. Set the photo size in mm, then download the sample PDF to check it.",
+      "Upload a one-page PDF: borders and background, a box with the word **Image** where each photo goes, the words **Jamiat** and **Jamaat** where the names go, and optionally **Title**, **Date** and a box with **Description**. Each photo fills its Image box like a frame in Canva (the photo size in mm is used only where the word Image has no box around it). Download the sample PDF to check it.",
     ],
   },
   masters: {
@@ -142,7 +156,7 @@ const TOPICS = {
     roles: ["superadmin"],
     about: "Settings: where images are stored, email service",
     text: () => [
-      "**Settings page**: choose where images are stored (ImageKit, the default and backup; Local; Amazon S3; Cloudinary), with Use this and Test it.",
+      "**Settings page**: choose where images are stored (ImageKit, the default and backup; Local; Amazon S3; Cloudinary), with Use this. A storage can have several accounts (keys on Render ending in _2, _3 …): if one fails, for example its free space is used up, uploads go to the next account automatically; each account is listed with its own Test it button and shows when it last failed.",
       "The email service (Nodemailer or SendGrid) is under Send email → Settings.",
     ],
   },
@@ -166,6 +180,8 @@ function guideAnswer(topic, role) {
 
 // Words for the built-in reader (no AI): the first topic whose words are all in the question.
 const WORDS = [
+  ["activities", [["activity", "bulk"], ["activitie", "bulk"], ["activity", "excel"], ["activitie", "excel"], ["add", "activity"], ["add", "activitie"],
+    ["delete", "activity"], ["edit", "activity"], ["activity", "category"], ["activitie", "page"], ["activity", "page"], ["upload", "activitie"]]],
   ["bulk_users", [["bulk"], ["many", "user"], ["excel", "user"], ["sample", "file"], ["upload", "user"]]],
   ["fill_on_behalf", [["behalf"], ["fill", "for", "jamaat"]]],
   ["share_form", [["personal", "link"], ["links", "excel"], ["share", "form"], ["form", "link"]]],
@@ -175,7 +191,7 @@ const WORDS = [
   ["report_photos", [["choose", "photos"], ["photos"], ["description"]]],
   ["reports", [["report"], ["reports"]]],
   ["form_status", [["who", "filled"], ["which", "filled"], ["filled", "form"], ["jamaat", "status"], ["responses"], ["response"]]],
-  ["create_form", [["create", "form"], ["new", "form"], ["make", "form"], ["build", "form"], ["publish"], ["testing"]]],
+  ["create_form", [["copy", "form"], ["clone", "form"], ["duplicate", "form"], ["create", "form"], ["new", "form"], ["make", "form"], ["build", "form"], ["publish"], ["testing"]]],
   ["add_user", [["add", "user"], ["delete", "user"], ["edit", "user"], ["new", "user"]]],
   ["masters", [["arabic"], ["masters"], ["add", "jamaat"], ["add", "jamiat"]]],
   ["settings", [["storage"], ["settings"]]],

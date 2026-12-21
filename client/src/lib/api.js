@@ -241,6 +241,8 @@ export const deleteJamaat = (id) => request(`/api/masters/jamaats/${id}`, { meth
 // ---- Forms (Super Admin builds; JCs share links; Jamaat Coordinators fill) ----
 export const formsList = () => request("/api/forms");
 export const formGet = (id) => request(`/api/forms/${id}`);
+// "Make a copy": a new Draft form with the same settings and questions (from a form in any status).
+export const formClone = (id) => request(`/api/forms/${id}/clone`, { method: "POST" });
 export const formCreate = (body) => request("/api/forms", { method: "POST", body });
 export const formSave = (id, body) => request(`/api/forms/${id}`, { method: "PUT", body });
 export const formStatus = (id, status) => request(`/api/forms/${id}/status`, { method: "POST", body: { status } });
@@ -257,6 +259,19 @@ export const jcFormLinks = () => request("/api/forms/jc-links");
 export const usersBulkSample = () => saveBlob("/api/users/bulk/sample");
 export const usersBulkPreview = (file) => request("/api/users/bulk/preview", { method: "POST", file });
 export const usersBulkAdd = (file) => request("/api/users/bulk", { method: "POST", file });
+
+// Activities module (Super Admin + JC): name, description, category (from the category master); Excel upload.
+export const activitiesList = () => request("/api/activities");
+export const activityCreate = (body) => request("/api/activities", { method: "POST", body });
+export const activityUpdate = (id, body) => request(`/api/activities/${id}`, { method: "PATCH", body });
+export const activityDelete = (id) => request(`/api/activities/${id}`, { method: "DELETE" });
+// Description variables ({name} in activity descriptions)
+export const variableCreate = (body) => request("/api/activities/variables", { method: "POST", body });
+export const variableUpdate = (id, body) => request(`/api/activities/variables/${id}`, { method: "PATCH", body });
+export const variableDelete = (id) => request(`/api/activities/variables/${id}`, { method: "DELETE" });
+export const activitiesBulkSample = () => saveBlob("/api/activities/bulk/sample");
+export const activitiesBulkPreview = (file) => request("/api/activities/bulk/preview", { method: "POST", file });
+export const activitiesBulkAdd = (file) => request("/api/activities/bulk", { method: "POST", file });
 
 // Responses (Super Admin, Saheb, JC — a JC sees only their own Jamaats). Forms are addressed by their code.
 const rq = (p) => new URLSearchParams(Object.entries(p || {}).filter(([, v]) => v != null && v !== "")).toString();
@@ -317,7 +332,7 @@ export const emailSetProvider = (provider) => raw("/api/emails/settings/provider
 // Image storage (Super Admin): where new uploads are saved.
 export const storageSettings = () => raw("/api/storage/settings");
 export const storageSet = (provider) => raw("/api/storage/settings", { method: "PUT", body: { provider } });
-export const storageTest = (provider) => raw("/api/storage/test", { method: "POST", body: { provider } });
+export const storageTest = (provider, account = 1) => raw("/api/storage/test", { method: "POST", body: { provider, account } });
 export const emailTest = (provider) => raw("/api/emails/settings/test", { method: "POST", body: { provider } });
 
 // Email templates, variables, images / documents inside emails, preview
@@ -348,6 +363,7 @@ export const reportFormatSave = (id, body) => request(`/api/reports/formats/${en
 export const reportFormatReplace = (id, file, onProgress) => request(`/api/reports/formats/${enc(id)}/file`, { method: "PUT", file, onProgress });
 export const reportFormatDelete = (id) => request(`/api/reports/formats/${enc(id)}`, { method: "DELETE" });
 export const reportFormatFile = (id) => saveBlob(`/api/reports/formats/${enc(id)}/file`);
+export const reportFormatDesign = (id) => request(`/api/reports/formats/${enc(id)}/design`, { blob: true }).then((r) => r.blob);
 export const reportFormatSample = (id, w, h) => saveBlob(`/api/reports/formats/${enc(id)}/sample?w=${enc(w || "")}&h=${enc(h || "")}`);
 export const reportForms = () => request("/api/reports/forms");
 export const reportPhotos = (code) => request(`/api/reports/forms/${enc(code)}/photos`);
@@ -356,9 +372,20 @@ export const reportHeading = (code, heading) => request(`/api/reports/forms/${en
 export const reportDescription = (code, jamaat, text, lang) => request(`/api/reports/forms/${enc(code)}/description`, { method: "PUT", body: { jamaat, text, lang } });
 export const reportPhotoAdd = (code, jamaat, file, onProgress) => request(`/api/reports/forms/${enc(code)}/photos?jamaat=${enc(jamaat)}`, { method: "POST", file, onProgress });
 export const reportPhotoDelete = (code, id) => request(`/api/reports/forms/${enc(code)}/photos/${enc(id)}`, { method: "DELETE" });
-export const reportPick = (code, jamaat, photos) => request(`/api/reports/forms/${enc(code)}/picks`, { method: "PUT", body: { jamaat, photos } });
+export const reportPick = (code, jamaat, photos, crops, texts) => request(`/api/reports/forms/${enc(code)}/picks`, { method: "PUT", body: { jamaat, photos, crops, texts } });
+// only: { jamiats, jamaats, categories } (sealed ids) = the report is for these only (categories: only photos of
+// them); null = every Jamaat and photo
+const onlyQuery = (only) => (only ? `&jamiats=${enc(only.jamiats.join(","))}&jamaats=${enc(only.jamaats.join(","))}&categories=${enc((only.categories || []).join(","))}` : "");
+export const reportArrange = (code, format, only, order) => request(`/api/reports/forms/${enc(code)}/arrange?format=${enc(format)}${onlyQuery(only)}&order=${enc(order || "jamiat")}`);
+export const reportScope = () => request("/api/reports/scope");
+// Report settings: the Lisan ud Dawat font and the letter sizes of names / descriptions
+export const reportSettings = () => request("/api/reports/settings");
+export const reportSettingsSave = (body) => request("/api/reports/settings", { method: "PUT", body });
+export const reportFontUpload = (file, onProgress) => request("/api/reports/settings/font", { method: "PUT", file, onProgress });
+export const reportFontReset = () => request("/api/reports/settings/font", { method: "DELETE" });
+export const reportHeadingLayout = (code, adjust) => request(`/api/reports/forms/${enc(code)}/heading-layout`, { method: "PUT", body: adjust });
 export const reportPhotoFile = (id) => saveBlob(`/api/reports/photos/${enc(id)}/file`);
-export const reportGenerate = (form, format, name) => request("/api/reports/generate", { method: "POST", body: { form, format, name } });
+export const reportGenerate = (form, format, name, only, order) => request("/api/reports/generate", { method: "POST", body: { form, format, name, order: order || "jamiat", ...(only ? { jamiats: only.jamiats, jamaats: only.jamaats, categories: only.categories || [] } : {}) } });
 export const reportJob = (id) => request(`/api/reports/jobs/${enc(id)}`);
 export const reportJobFile = (id, which) => saveBlob(`/api/reports/jobs/${enc(id)}/${which}`);
 export const reportHistory = () => request("/api/reports/history");

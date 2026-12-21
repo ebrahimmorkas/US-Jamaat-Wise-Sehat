@@ -60,6 +60,7 @@ const ACTION_LABELS = {
   reminder_sent: "Sent a form reminder",
   report_format_saved: "Saved a report format",
   report_format_deleted: "Deleted a report format",
+  report_settings_saved: "Changed the report settings",
   report_photos_chosen: "Chose photos for a report",
   report_generated: "Generated a report",
   report_photo_downloaded: "Downloaded a form photo",
@@ -84,6 +85,12 @@ const ACTION_LABELS = {
   master_updated: "Changed masters",
   master_deleted: "Deleted from masters (status D)",
   master_restored: "Restored in masters",
+  activity_created: "Added an activity",
+  activity_updated: "Changed an activity",
+  activity_deleted: "Deleted an activity (status D)",
+  activity_variable_saved: "Saved a description variable",
+  activity_variable_deleted: "Deleted a description variable",
+  activities_uploaded: "Uploaded activities from Excel",
 };
 const ROLE_LABELS = { saheb: "Saheb", superadmin: "Super Admin", jc: "JC", jamaat_coordinator: "Jamaat Coordinator", media: "Media" };
 const REASONS = {
@@ -124,6 +131,9 @@ function detailLine(item) {
   if (d.jamaatsRenamed) parts.push(`renamed in ${d.jamaatsRenamed} Jamaat(s)`);
   if (d.method === "dev") parts.push("local test sign-in");
   if (item.action === "data_uploaded") parts.push(d.file || "", `${d.rows} rows`, d.unmatched ? `${d.unmatched} left out` : "", d.kept != null ? `${d.kept} kept, ${d.added} new, ${d.removed} removed` : "");
+  if (d.copiedFrom) parts.push(`copy of “${d.copiedFrom}” (${d.copiedFromStatus})`);
+  if (d.bulk) parts.push(`from Excel${d.file ? ` ${d.file}` : ""}${d.row ? `, row ${d.row}` : ""}`);
+  if (item.action === "activities_uploaded") parts.push(d.file || "", `${d.rows} rows`, `${d.added} added`, d.failed ? `${d.failed} failed` : "");
   if (item.action === "data_downloaded" || item.action === "data_viewed" || item.action === "data_cleared") parts.push(`${d.rows} rows`);
   if (item.action === "chat_asked") parts.push(`“${d.question}”`, d.read === "ai" ? "read by AI" : "read by built-in reader");
   if (item.action === "logs_deleted") {

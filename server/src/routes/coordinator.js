@@ -41,13 +41,14 @@ router.get("/responses", async (req, res, next) => {
     const formOf = new Map(forms.map((f) => [String(f._id), f]));
     const kept = list.filter((r) => formOf.has(String(r.form)));
     const rows = await responsesOut(kept);
+    const cats = await require("../services/formActivities").categoryNames();
     // Each form once (its questions), referred to by its public code.
     const used = new Map();
     kept.forEach((r) => {
       const f = formOf.get(String(r.form));
       if (!used.has(f.code)) {
         used.set(f.code, {
-          id: f.code, title: f.title, description: f.description || "", topImage: topImageOf(f), fields: layoutOf(f),
+          id: f.code, title: f.title, description: f.description || "", topImage: topImageOf(f), fields: layoutOf(f, cats),
           state: F.stateOf(f), endAt: f.endAt, editLink: canEdit(f, u.isTester) ? linkFor(f, u.email) : "",
         });
       }

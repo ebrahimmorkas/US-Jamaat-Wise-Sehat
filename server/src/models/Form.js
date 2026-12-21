@@ -52,11 +52,25 @@ const fieldSchema = new mongoose.Schema(
     accept: { type: [String], default: undefined },
     maxSizeMb: { type: Number, default: null },
     maxFiles: { type: Number, default: null },
+    // uploads: fewest files (null = no minimum). Counts when the question is required or anything is uploaded.
+    minFiles: { type: Number, default: null },
     // Removed from the form after people answered it: hidden from the form, kept with its answers.
     hidden: { type: Boolean, default: false },
     // Shown only when an earlier choice question has one of these answers (none = always shown).
     // On a section heading it shows / hides the whole section (until the next heading).
     showIf: { type: new mongoose.Schema({ field: String, values: [String] }, { _id: false }), default: undefined },
+    // Biweekly forms. Activity question: "Other (not in the list)" allowed.
+    allowOther: { type: Boolean, default: undefined },
+    // Asked for each activity (the questions right under the Activity question), only for activities of these
+    // categories (ActivityCategory ids; empty = every category). A heading's categories cover its section.
+    perActivity: { type: Boolean, default: undefined },
+    // "Activity Image Upload" (an image question asked for each activity): people see "Please upload <n> images for
+    // <activity>" instead of the question; label = its name in responses and reports.
+    activityImage: { type: Boolean, default: undefined },
+    // Biweekly forms: the description variable (ActivityVariable id) this question's answer fills in the report's
+    // activity descriptions ({people} -> "10"; blank -> the variable's fallback).
+    variable: { type: String, default: undefined },
+    categories: { type: [String], default: undefined },
   },
   { _id: false }
 );
@@ -65,6 +79,8 @@ const formSchema = new mongoose.Schema(
   {
     // Random public code used in links (/f/<code>) so the database id is never shown.
     code: { type: String, unique: true, sparse: true },
+    // normal, or biweekly (an Activity question; questions asked for each activity). Chosen when made; never changes.
+    kind: { type: String, enum: ["normal", "biweekly"], default: "normal" },
     title: { type: String, required: true, trim: true, maxlength: 200 },
     description: { type: String, trim: true, maxlength: 5000, default: "" },
     topImage: { type: fileSchema, default: undefined },
@@ -86,6 +102,13 @@ const formSchema = new mongoose.Schema(
     reportTitleLang: { type: String, enum: ["lud", "en"], default: "lud" }, // lud = Lisan ud Dawat (Al-Kanz), en = English
     reportDateLang: { type: String, enum: ["lud", "en"], default: "lud" },
     reportDate: { type: String, default: "" },
+    // The title / date moved (dx, dy in mm) or resized (scale) on Arrange photos: the same on every page.
+    reportAdjust: {
+      type: new mongoose.Schema({
+        title: { type: new mongoose.Schema({ dx: Number, dy: Number, scale: Number }, { _id: false }) },
+        date: { type: new mongoose.Schema({ dx: Number, dy: Number, scale: Number }, { _id: false }) },
+      }, { _id: false }),
+    },
     // Defaults for image questions (each image question can set its own).
     imageExt: { type: [String], default: undefined },
     imageMaxMb: { type: Number, default: null },

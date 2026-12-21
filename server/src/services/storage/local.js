@@ -10,6 +10,8 @@ const { StorageError, uniqueName, cleanFolder, sizeOf, shrink } = require("./com
 
 const PREFIX = "local:";
 const dir = () => path.resolve(config.storage.local.dir || path.join(__dirname, "..", "..", "..", "uploads"));
+// One account only (the server's own disk); the account argument `a` is there to match the other providers.
+const accounts = () => [{ n: 1 }];
 const configured = () => !!config.storage.local.on;
 const secret = () => config.storage.linkSecret || crypto.createHmac("sha256", config.jwtAccessSecret).update("storage-local-links").digest("hex");
 
@@ -28,7 +30,7 @@ function fileOf(key) {
 const encKey = (key) => key.split("/").map(encodeURIComponent).join("/");
 const sig = (key, e, w, h, j) => crypto.createHmac("sha256", secret()).update(`${key}|${e}|${w || ""}|${h || ""}|${j ? 1 : ""}`).digest("hex").slice(0, 32);
 
-async function upload(buffer, { fileName, type, folder, isPublic = false }) {
+async function upload(a, buffer, { fileName, type, folder, isPublic = false }) {
   const key = [isPublic ? "public" : "", cleanFolder(folder), uniqueName(fileName)].filter(Boolean).join("/");
   const p = fileOf(key);
   if (!p) throw new StorageError("The file name isn't allowed.", 400);
@@ -44,7 +46,7 @@ async function upload(buffer, { fileName, type, folder, isPublic = false }) {
   return { fileId: PREFIX + key, filePath: key, url: `${base()}/api/files/${encKey(key)}`, endpoint: `${base()}/api/files`, width, height };
 }
 
-async function remove(fileId) {
+async function remove(a, fileId) {
   const p = fileOf(keyOf(fileId));
   if (!p) return;
   await fs.promises.unlink(p).catch((e) => { if (e.code !== "ENOENT") throw new StorageError("The file couldn't be removed from the server. Try again."); });
@@ -57,11 +59,11 @@ function link(key, hours, v = {}) {
   const q = new URLSearchParams({ e: String(e), ...(v.w ? { w: String(v.w), h: String(v.h || v.w) } : {}), ...(v.jpg ? { j: "1" } : {}), s: sig(key, e, v.w, v.h || v.w, v.jpg) });
   return `${u}?${q}`;
 }
-const url = (f, hours) => link(keyOf(f.fileId), hours);
-const variant = (f, v, hours) => link(keyOf(f.fileId), hours, { w: v.w, h: v.h || v.w, jpg: !!v.jpg });
+const url = (a, f, hours) => link(keyOf(f.fileId), hours);
+const variant = (a, f, v, hours) => link(keyOf(f.fileId), hours, { w: v.w, h: v.h || v.w, jpg: !!v.jpg });
 
 /** Reads the file straight from disk (no link needed). */
-async function read(f) {
+async function read(a, f) {
   const p = fileOf(keyOf(f.fileId));
   if (!p) throw new StorageError("File not found.", 404);
   try { return { bytes: await fs.promises.readFile(p), type: f.type || "" }; } catch { throw new StorageError("The file is no longer on the server (files kept on the server are lost when it restarts without a disk).", 404); }
@@ -91,7 +93,7 @@ const configuredDirHas = (p) => { try { return fs.statSync(p).isFile(); } catch 
 
 module.exports = {
   label: "Local (on the server)",
-  configured,
+  accounts, configured,
   needs: ["LOCAL_UPLOADS=true", "LOCAL_UPLOAD_DIR (the mount path of a Render Disk, e.g. /var/data/uploads)"],
   resizes: true, // done by this server (sharp) when the link asks for it
   expires: true,

@@ -13,6 +13,7 @@ import Reports, { MEDIA_NAV } from "./Reports";
 import { SAHEB_NAV } from "./Dashboard";
 import { JC_NAV } from "./JcDashboard";
 import JcStats from "./JcStats";
+import Activities from "./Activities";
 import CoordinatorPortal, { COORD_HOME, isCoordPage } from "./CoordinatorPortal";
 import FormFillPage from "./FormFillPage";
 import ErrorPage from "./ErrorPage";
@@ -29,7 +30,7 @@ import { reportClientError } from "./lib/api";
 // Everyone signs in with Google; each role has its own home:
 //   Saheb -> "/" (dashboard)   Super Admin -> "/admin/..."   JC -> "/jc-portal" (their dashboard) + "/jc-portal/form"
 //   Jamaat Coordinator -> "/coordinator" (Home, My forms, My responses, Notifications, Profile)
-//   Media -> "/media/photos" (choose the photos for reports) + "/media/reports" + "/media/formats"
+//   Media -> "/media/photos" (choose the photos for reports) + "/media/reports" + "/media/formats" + "/media/report-settings"
 const homeOf = (role) => ({ superadmin: "/admin/users", jc: "/jc-portal/stats", jamaat_coordinator: COORD_HOME, media: "/media/photos" }[role] || "/"); // JC: Stats first
 const isJcPage = (path) => path === "/jc-portal" || path.startsWith("/jc-portal/");
 const isMediaPage = (path) => MEDIA_NAV.some((n) => n.to === path);
@@ -143,11 +144,12 @@ function Main({ path, theme, onToggleTheme }) {
       : path === "/jc-portal/stats" ? <JcStats key={auth.user.id} {...common} />
       : path === "/jc-portal/responses" ? <FormResponses key={auth.user.id} {...common} nav={JC_NAV} page="/jc-portal/responses" />
       : path === "/jc-portal/reports" ? <Reports key={auth.user.id} {...common} nav={JC_NAV} page="/jc-portal/reports" />
+      : path === "/jc-portal/activities" ? <Activities key={auth.user.id} {...common} nav={JC_NAV} page="/jc-portal/activities" />
       : <JcDashboard key={auth.user.id} {...common} />;
   } else if (role === "jamaat_coordinator") page = <CoordinatorPortal key={auth.user.id} {...common} path={path} />;
   else if (role === "media") {
     const at = isMediaPage(path) ? path : homeOf(role);
-    page = <Reports key={`${auth.user.id}${at}`} {...common} nav={MEDIA_NAV} page={at} only={at === "/media/photos" ? "photos" : at === "/media/formats" ? "formats" : "generate"} />;
+    page = <Reports key={`${auth.user.id}${at}`} {...common} nav={MEDIA_NAV} page={at} only={at === "/media/photos" ? "photos" : at === "/media/formats" ? "formats" : at === "/media/report-settings" ? "settings" : "generate"} />;
   }
   else page = path === "/jc-metrics" ? <SahebMetrics key={auth.user.id} {...common} />
     : path === "/stats" ? <SahebStats key={auth.user.id} {...common} />

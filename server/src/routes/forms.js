@@ -1,5 +1,5 @@
 // Forms the Super Admin builds (instead of Google Forms) for Jamaat Coordinators.
-//   Super Admin:  GET /meta, GET /, GET /:id, POST /, PUT /:id, POST /:id/status, POST|DELETE /:id/top-image,
+//   Super Admin:  GET /meta, GET /, GET /:id, POST /, PUT /:id, POST /:id/clone, POST /:id/status, POST|DELETE /:id/top-image,
 //                 GET /:id/link?email=, GET /:id/links.xlsx, DELETE /:id/test-responses, DELETE /:id
 //   JC:           GET /jc-links   — the open forms with a link for each Jamaat Coordinator of their Jamaats
 //                 GET /jc-links/:code/links.xlsx — personal-link form: the Excel of those links (one sheet per Jamiat)
@@ -24,6 +24,10 @@ const F = require("../services/forms");
 const mail = require("../services/email");
 const EmailTemplate = require("../models/EmailTemplate");
 const reminders = require("../services/reminders");
+const A = require("../services/formActivities");
+
+/** Active categories of the Activities module (for "asked only for these categories"): id -> name. */
+const categoryMap = async () => new Map((await A.activeCategories()).map((c) => [c.id, c.name]));
 
 /** Every reminder's template must exist (not deleted). */
 async function checkTemplates(data) {
@@ -54,6 +58,7 @@ const topImageOut = (img) => (img && img.url ? { src: storage.signedUrl(img), wi
 function formOut(f, counts = {}) {
   return {
     id: String(f._id),
+    kind: f.kind || "normal",
     title: f.title,
     description: f.description || "",
     topImage: topImageOut(f.topImage),
@@ -93,7 +98,7 @@ async function countsFor(ids) {
 async function answeredKeys(formId) {
   const docs = await FormResponse.find({ form: formId }).select("answers").lean();
   const keys = new Set();
-  for (const d of docs) for (const [k, v] of Object.entries(d.answers || {})) if (v != null && v !== "" && !(Array.isArray(v) && !v.length)) keys.add(k);
+  for (const d of docs) F.answeredKeysOf(d.answers, keys); // also the questions answered for each activity
   return keys;
 }
 async function findForm(id) {
@@ -262,10 +267,10 @@ router.get("/:id", admin, async (req, res, next) => {
 
 router.post("/", admin, async (req, res, next) => {
   try {
-    const data = F.parseForm(req.body);
+    const data = F.parseForm(req.body, null, new Set(), { categories: await categoryMap() });
     await checkTemplates(data);
     const f = await Form.create({ ...data, stage: "draft", createdBy: req.user.email, updatedBy: req.user.email });
-    audit(req, "form_created", { target: target(f), details: { fields: f.fields.length, access: f.access } });
+    audit(req, "form_created", { target: target(f), details: { type: f.kind === "biweekly" ? "Biweekly" : "Normal", fields: f.fields.length, access: f.access } });
     res.status(201).json({ form: formOut(f) });
   } catch (err) { sendError(err, res, next); }
 });
@@ -275,7 +280,7 @@ router.put("/:id", admin, async (req, res, next) => {
     const f = await findForm(req.params.id);
     notDeletedForm(f);
     const answered = await answeredKeys(f._id);
-    const data = F.parseForm(req.body, f, answered);
+    const data = F.parseForm(req.body, f, answered, { categories: await categoryMap() });
     await checkTemplates(data);
     if (f.stage !== "draft") {
       const problems = F.readyProblems({ ...data });
@@ -294,6 +299,53 @@ router.put("/:id", admin, async (req, res, next) => {
     const counts = (await countsFor([f._id])).get(String(f._id)) || {};
     res.json({ form: formOut(f, { ...counts, answered: [...answered] }) });
   } catch (err) { sendError(err, res, next); }
+});
+
+// "Make a copy": a new Draft form with the same settings and questions, from a form in any status.
+// Not copied: responses, the status, links (a new code), what the automatic emails already did (they are sent
+// again by the copy when it is published), Media's report title / date. The top image is copied as a NEW file
+// (removing or replacing it on one form never touches the other). Questions the original hid (removed after
+// they had answers) are left out. An email whose template was deleted since is left out.
+router.post("/:id/clone", admin, async (req, res, next) => {
+  try {
+    const src = await findForm(req.params.id);
+    notDeletedForm(src);
+    const o = src.toObject();
+    const notes = [];
+    const ids = [...new Set((o.reminders || []).map((r) => String(r.template)))];
+    const live = new Set((await EmailTemplate.find({ _id: { $in: ids }, ...notDeleted() }).select("_id").lean()).map((t) => String(t._id)));
+    const rem = (o.reminders || []).filter((r) => live.has(String(r.template)));
+    if (rem.length < (o.reminders || []).length) notes.push(`${(o.reminders || []).length - rem.length} automatic email(s) left out: their template was deleted.`);
+    const fields = (o.fields || []).filter((x) => !x.hidden);
+    const shown = new Set(fields.map((x) => x.key));
+    const title = `Copy of ${o.title}`.slice(0, 200);
+    const copy = new Form({
+      kind: o.kind || "normal",
+      title, description: o.description || "", startAt: o.startAt, endAt: o.endAt, access: o.access,
+      maxPerPerson: o.maxPerPerson, allowEdit: !!o.allowEdit, sendCopy: !!o.sendCopy,
+      reminders: rem.map(({ state, ...r }) => r),
+      reportPhotos: o.reportPhotos, reportTitleLang: o.reportTitleLang, reportDateLang: o.reportDateLang,
+      imageExt: o.imageExt, imageMaxMb: o.imageMaxMb,
+      // a condition on a left-out (hidden) question is dropped
+      fields: fields.map((x) => (x.showIf && x.showIf.field && !shown.has(x.showIf.field) ? { ...x, showIf: undefined } : x)),
+      stage: "draft", createdBy: req.user.email, updatedBy: req.user.email,
+    });
+    if (o.topImage && o.topImage.fileId) {
+      try {
+        const { bytes } = await storage.readFile(o.topImage);
+        const ext = (/\.([a-z0-9]{1,5})$/i.exec(o.topImage.name || "") || [])[1] || (o.topImage.type || "image/jpeg").split("/")[1] || "jpg";
+        const kept = await storage.uploadImage(bytes, { fileName: `form-top.${ext.toLowerCase()}`, type: o.topImage.type, folder: `${config.forms.folder}/top` });
+        copy.topImage = { ...kept, name: o.topImage.name, size: bytes.length, type: o.topImage.type, width: o.topImage.width, height: o.topImage.height };
+      } catch {
+        notes.push("The top image couldn't be copied: add it again on the copy.");
+      }
+    }
+    await copy.save();
+    audit(req, "form_created", { target: target(copy), details: { fields: copy.fields.length, access: copy.access, copiedFrom: o.title, copiedFromStatus: STATUS_LABEL[o.stage] } });
+    res.status(201).json({ form: formOut(copy, { answered: [] }), notes });
+  } catch (err) {
+    sendError(err, res, next);
+  }
 });
 
 // Draft -> Testing -> Published -> Closed (-> Published again). Testing / Published need dates and a question.

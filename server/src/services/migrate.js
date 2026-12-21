@@ -184,6 +184,34 @@ async function migrate() {
   // 8) Country of each Jamaat: every Jamaat not tagged yet is India, except the overseas Jamiats (tagged later).
   //    Runs every start, so Jamaats added later are tagged too; a country set by hand is never changed.
   await tagIndia();
+
+  // 9) Activities module: the category master (Tibb, Riyadah, Nazafat, Project). A missing one is added;
+  //    nothing is renamed or removed (it is kept only in the database).
+  await seedActivityCategories();
+
+  // 10) Reports: a place for each activity of a Jamaat (Media's photo choice / description per activity): the
+  //     unique indexes now include the activity (the old ones, one per Jamaat, are removed).
+  for (const M of [require("../models/ReportPick"), require("../models/ReportNote")]) {
+    await M.collection.updateMany({ entry: { $exists: false } }, { $set: { entry: "" } });
+    await M.syncIndexes();
+  }
+  await require("../models/ActivityVariable").syncIndexes();
+}
+
+async function seedActivityCategories() {
+  const ActivityCategory = require("../models/ActivityCategory");
+  const { DEFAULT_CATEGORIES } = ActivityCategory;
+  await ActivityCategory.syncIndexes();
+  const have = await ActivityCategory.find(notDeletedQ()).select("name").lean();
+  const names = new Set(have.map((c) => c.name.toLowerCase()));
+  const added = [];
+  for (const [i, name] of DEFAULT_CATEGORIES.entries()) {
+    if (names.has(name.toLowerCase())) continue;
+    await ActivityCategory.create({ name, order: i + 1 });
+    added.push(name);
+  }
+  if (added.length) console.log(`[migrate] Activity categories added: ${added.join(", ")}`);
+  await require("../models/ActivityItem").syncIndexes();
 }
 
 /**
