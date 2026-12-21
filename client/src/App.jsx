@@ -11,7 +11,7 @@ import FormResponses from "./FormResponses";
 import Emails from "./Emails";
 import Reports, { MEDIA_NAV } from "./Reports";
 import { SAHEB_NAV } from "./Dashboard";
-import { JC_NAV } from "./JcDashboard";
+import { JC_FORM_SHOWN, JC_NAV } from "./JcDashboard";
 import JcStats from "./JcStats";
 import Activities from "./Activities";
 import CoordinatorPortal, { COORD_HOME, isCoordPage } from "./CoordinatorPortal";
@@ -138,7 +138,7 @@ function Main({ path, theme, onToggleTheme }) {
   let page;
   if (role === "superadmin") page = <AdminPortal key={auth.user.id} {...common} path={belongsTo(role, path) ? path : homeOf(role)} />;
   else if (role === "jc") {
-    page = path === "/jc-portal/form" ? <JcPortal key={auth.user.id} {...common} />
+    page = path === "/jc-portal/form" && JC_FORM_SHOWN ? <JcPortal key={auth.user.id} {...common} />
       : path === "/jc-portal/data" ? <JcData key={auth.user.id} {...common} />
       : path === "/jc-portal/metrics" ? <JcMetrics key={auth.user.id} {...common} />
       : path === "/jc-portal/stats" ? <JcStats key={auth.user.id} {...common} />

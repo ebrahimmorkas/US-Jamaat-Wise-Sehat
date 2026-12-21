@@ -10,10 +10,14 @@ import { navigate } from "./lib/router";
 import { pct, plural, same } from "./lib/helpers";
 import FormLinksPanel from "./components/FormLinksPanel";
 
+// The monthly form (/jc-portal/form) is hidden from the JCs for now: no menu item, no Fill / Update buttons, and its
+// address shows the dashboard. true = everything is back.
+export const JC_FORM_SHOWN = false;
+
 export const JC_NAV = [
   { to: "/jc-portal/stats", label: "Stats", icon: <ImageIcon /> },
   { to: "/jc-portal", label: "Dashboard", icon: <GridIcon /> },
-  { to: "/jc-portal/form", label: "Fill form", icon: <PencilIcon /> },
+  ...(JC_FORM_SHOWN ? [{ to: "/jc-portal/form", label: "Fill form", icon: <PencilIcon /> }] : []),
   { to: "/jc-portal/data", label: "Data", icon: <TableIcon /> },
   { to: "/jc-portal/metrics", label: "Metrics", icon: <BriefcaseIcon /> },
   { to: "/jc-portal/responses", label: "Form responses", icon: <ListIcon /> },
@@ -222,7 +226,7 @@ export default function JcDashboard({ user, onSignOut, onAuthExpired, theme, onT
                 <div className="panel-head">
                   <div>
                     <h2>Jamaats</h2>
-                    <p>Not submitted first, then the ones that need follow-up. Click Fill or Update to open the form.</p>
+                    <p>Not submitted first, then the ones that need follow-up.{JC_FORM_SHOWN && " Click Fill or Update to open the form."}</p>
                   </div>
                   <button type="button" className="btn btn-ghost cmt-btn" onClick={() => openComments(null)}
                     title="Read the comments added under the questions">
@@ -251,7 +255,7 @@ export default function JcDashboard({ user, onSignOut, onAuthExpired, theme, onT
                   {list.length ? (
                     <table className="master-table card-rows jc-table">
                       <thead>
-                        <tr><th>Jamaat</th><th>Status</th><th>Answers done</th><th>Not done yet</th><th>Last saved</th><th /></tr>
+                        <tr><th>Jamaat</th><th>Status</th><th>Answers done</th><th>Not done yet</th><th>Last saved</th>{JC_FORM_SHOWN && <th />}</tr>
                       </thead>
                       <tbody>
                         {list.map((r) => (
@@ -286,11 +290,13 @@ export default function JcDashboard({ user, onSignOut, onAuthExpired, theme, onT
                               ) : <span className="muted">{r.submittedAt ? "Nothing" : "—"}</span>}
                             </td>
                             <td data-label="Last saved" className="nowrap">{r.submittedAt ? fmtDate(r.submittedAt) : <span className="muted">Not yet</span>}</td>
-                            <td className="row-actions">
-                              <button type="button" className={`mini-btn${r.state === "todo" ? " primary" : ""}`} onClick={() => open(r)}>
-                                {r.state === "todo" ? "Fill" : "Update"}
-                              </button>
-                            </td>
+                            {JC_FORM_SHOWN && (
+                              <td className="row-actions">
+                                <button type="button" className={`mini-btn${r.state === "todo" ? " primary" : ""}`} onClick={() => open(r)}>
+                                  {r.state === "todo" ? "Fill" : "Update"}
+                                </button>
+                              </td>
+                            )}
                           </tr>
                         ))}
                       </tbody>
