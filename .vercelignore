@@ -12,3 +12,4 @@ client/dist/
 *.xlsx
 *.xls
 *.csv
+report-formats/
