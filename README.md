@@ -147,7 +147,7 @@ npm run dev                             # API on :5000 + React on http://localho
 ## Sign-in (Google only), users and audit log
 
 - **Everyone signs in with Google** ("Sign in with Google" button). There are no usernames or passwords.
-- **Only Gmail addresses added by a Super Admin can sign in** (Super Admin portal → Users, with a role:
+- **Only email addresses added by a Super Admin can sign in** (Gmail, or any other address that has a Google account) (Super Admin portal → Users, with a role:
   JC / Saheb / Super Admin). Any other Google account is refused. Deactivating a user signs them out at once.
 - The server verifies Google's ID token (signature, our Client ID, expiry, verified email), then starts its own session:
   **JWT** access token (7 days) + refresh token (30 days) in **HttpOnly, SameSite=Lax** cookies (`Secure` in production),

@@ -22,6 +22,8 @@
 //     GET  /settings                PUT /settings { jamaatSize, descriptionSize } (pt; null = as in the format)
 //     PUT  /settings/font           upload the Lisan ud Dawat font (body = the .ttf / .otf)
 //     DELETE /settings/font         back to the built-in font (Al-Kanz)
+//     GET  /category-names          the activity categories and their Lisan ud Dawat names (printed at "Category")
+//     PUT  /category-names { names: [{ id, nameAr }] }  ("" = none: the English name is printed)
 //     GET  /photos/:id/file         download one photo
 //   Generate (Super Admin, Saheb, JC = own Jamaats, Media):
 //     GET  /scope                   the Jamiats and their Jamaats this person may put in a report, and the activity
@@ -212,12 +214,18 @@ router.get("/formats/:id/sample", admin, async (req, res, next) => {
   try {
     const f = await findFormat(req.params.id, true);
     const w = mmOf(req.query.w, "Photo width") || f.photoW, h = mmOf(req.query.h, "Photo height") || f.photoH;
-    const out = await R.buildReport({ bytes: Buffer.from(f.file.buffer || f.file), layout: f.layout, photoSize: { w, h }, groups: R.sampleGroups(f.layout, await sampleNames(f.layout)), loadPhoto: async () => null, title: `${f.name} - sample`, heading: R.SAMPLE_HEADING });
+    const out = await R.buildReport({ bytes: Buffer.from(f.file.buffer || f.file), layout: f.layout, photoSize: { w, h }, groups: R.sampleGroups(f.layout, await sampleNames(f.layout)), loadPhoto: async () => null, title: `${f.name} - sample`, heading: R.SAMPLE_HEADING, categoryNames: await categoryNames() });
     res.set("Content-Type", "application/pdf");
     res.set("Content-Disposition", disposition("attachment", `${fileSafe(f.name)} - sample.pdf`));
     res.send(Buffer.from(out.bytes));
   } catch (err) { sendFail(err, res, next); }
 });
+
+/** Category name -> its Lisan ud Dawat name (those that have one; a deleted category never replaces one in use). */
+async function categoryNames() {
+  const list = await ActivityCategory.find({ nameAr: { $nin: ["", null] } }).select("name nameAr status").lean();
+  return new Map(list.sort((a, b) => (b.status === "D") - (a.status === "D")).map((c) => [c.name, c.nameAr]));
+}
 
 /** Real Jamaats with Arabic names for the sample (so the Arabic font and sizes can be checked). */
 async function sampleNames(layout) {
@@ -349,7 +357,10 @@ async function photosOf(req, form, opts = {}) {
         const c = catOf.get(cid);
         // the description: the activity's (now), with its variables filled from this activity's answers (else the
         // answers asked once in the form); a blank answer -> the variable's fallback
+        const text = descOf.get(String(e.activity)) || "";
         const valueOf = (v) => {
+          // {jamaat}: its name in the description's language (English when the report's font can't show it)
+          if (v.id === AT.JAMAAT.id) return AT.HAS_LISAN.test(text) && j.nameAr && !R.missingLetters(j.nameAr).length ? j.nameAr : j.name;
           for (const f of tagged) {
             if (f.variable !== v.id) continue;
             const t = AT.answerText(f.perActivity ? (e.answers || {})[f.key] : r.answers[f.key]);
@@ -359,7 +370,7 @@ async function photosOf(req, form, opts = {}) {
         };
         const pl = make(j, `${r._id}:${e.id}`, {
           activity: e.name || "", category: e.categoryName || (c && c.name) || "", categoryId: cid,
-          autoDescription: e.activity && descOf.get(String(e.activity)) ? AT.fill(descOf.get(String(e.activity)), vars, valueOf) : "",
+          autoDescription: e.activity && text ? AT.fill(text, vars, valueOf) : "",
         });
         acts.push(pl);
         actOf.set(e.id, pl);
@@ -574,7 +585,7 @@ const langOf = (v) => (v === "en" ? "en" : "lud");
 function checkLetters(text, what, lang = "lud") {
   if (lang === "en") {
     const bad = R.missingLatin(text);
-    if (bad.length) throw new InputError(`${what} is set to English, but it has ${bad.slice(0, 8).join(" ")}. Choose Lisan ud Dawat for text in Lisan ud Dawat or Arabic.`);
+    if (bad.length) throw new InputError(`${what} is set to English, but it has ${bad.slice(0, 8).join(" ")}. Choose Lisan ud Dawat for text in Lisan ud Dawat.`);
     return;
   }
   const bad = R.missingLetters(text);
@@ -597,7 +608,7 @@ router.get("/forms/:code/arrange", chooser, async (req, res, next) => {
         categories: x.chosen.map((id) => (x.photos.find((p) => String(p._id) === id) || {}).category || ""),
         allCategories: [...new Set(x.photos.map((p) => p.category).filter(Boolean))],
       })),
-      heading: headingOf(form),
+      heading: headingOf(form), categoryNames: await categoryNames(),
     });
     const ra = form.reportAdjust || {};
     res.json({
@@ -740,6 +751,37 @@ router.delete("/settings/font", admin, async (req, res, next) => {
   } catch (err) { sendFail(err, res, next); }
 });
 
+// The categories' Lisan ud Dawat names (kept in the category master)
+const reportCategories = () => ActivityCategory.find({ isActive: true, ...notDeleted() }).sort({ order: 1, name: 1 }).select("name nameAr").lean();
+const categoryNamesOut = (list) => ({ categories: list.map((c) => ({ id: F.seal(c._id), name: c.name, nameAr: c.nameAr || "" })) });
+router.get("/category-names", admin, async (req, res, next) => {
+  try { res.json(categoryNamesOut(await reportCategories())); } catch (err) { next(err); }
+});
+router.put("/category-names", admin, async (req, res, next) => {
+  try {
+    const list = await reportCategories();
+    const byId = new Map(list.map((c) => [String(c._id), c]));
+    const changes = [];
+    for (const x of Array.isArray((req.body || {}).names) ? req.body.names.slice(0, 100) : []) {
+      const c = byId.get(String(F.unseal(x && x.id) || ""));
+      if (!c) throw new InputError("A category was not found. Reload the page.", 404);
+      const nameAr = clean(x.nameAr, 200);
+      if (nameAr.length > 60) throw new InputError(`${c.name}: the name is too long (max 60 characters).`);
+      if (nameAr && !/[\u0600-\u06ff\u0750-\u077f\ufb50-\ufdff\ufe70-\ufeff]/.test(nameAr)) throw new InputError(`${c.name}: type the name in Lisan ud Dawat, or leave it empty to print “${c.name}”.`);
+      checkLetters(nameAr, c.name);
+      if (nameAr !== (c.nameAr || "")) changes.push({ c, nameAr });
+    }
+    if (changes.length) {
+      await ActivityCategory.bulkWrite(changes.map(({ c, nameAr }) => ({ updateOne: { filter: { _id: c._id }, update: { $set: { nameAr } } } })));
+      audit(req, "report_settings_saved", { target: { type: "report_settings", id: "main", label: "Report settings" }, details: {
+        categoryNames: changes.map(({ c, nameAr }) => `${c.name}: ${nameAr || "(none)"}`).join(", "),
+        before: changes.map(({ c }) => `${c.name}: ${c.nameAr || "(none)"}`).join(", "),
+      } });
+    }
+    res.json(categoryNamesOut(await reportCategories()));
+  } catch (err) { sendFail(err, res, next); }
+});
+
 router.get("/photos/:id/file", chooser, async (req, res, next) => {
   try {
     const id = F.unseal(req.params.id);
@@ -837,7 +879,7 @@ async function runJob(job, { req, form, format, fileName, scope, order }) {
   job.files = {};
   if (groups.length) {
     job.step = "Adding photos";
-    const out = await R.buildReport({ bytes: Buffer.from(format.file.buffer || format.file), layout: format.layout, photoSize: { w: format.photoW, h: format.photoH }, groups, loadPhoto, title: form.title, heading: headingOf(form) });
+    const out = await R.buildReport({ bytes: Buffer.from(format.file.buffer || format.file), layout: format.layout, photoSize: { w: format.photoW, h: format.photoH }, groups, loadPhoto, title: form.title, heading: headingOf(form), categoryNames: await categoryNames() });
     const p = path.join(DIR, `${job.id}-photos.pdf`);
     await fs.promises.writeFile(p, out.bytes);
     job.files.photos = { path: p, name: fileName ? `${base}.pdf` : `${base} - report.pdf`, pages: out.pages, size: out.bytes.length };

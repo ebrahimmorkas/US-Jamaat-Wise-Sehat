@@ -5,6 +5,10 @@
 // "Description" (inside a box: each Jamaat's description, typed by Media, wrapped to fit the box) and
 // "Category" (the category of the activity a photo was uploaded for: one Category word per Image box = each photo's
 // own category, under / next to its photo; fewer = the categories of all the Jamaat's photos, e.g. "Tibb, Riyadah").
+// "{{Description centered}}" = the same, with its lines centred in the box (else they start at the box's side).
+// A PDF of more than one page: page 1 is the page that is repeated; each other page is the same design with fewer
+// places (e.g. 3, 2 and 1 rows, and a closing line under the last one) and is used for the last page of a report
+// when exactly that many places are left for it.
 // Media types each of them in Lisan ud Dawat (Al-Kanz font, right to left) or English.
 //
 //   analyze(bytes)  -> where the places are (stored with the format)
@@ -21,6 +25,7 @@ const {
   PDFDocument, PDFName, PDFDict, PDFArray, PDFStream, PDFRawStream, PDFRef, PDFNumber,
   decodePDFRawStream, StandardFonts, rgb, degrees,
   pushGraphicsState, popGraphicsState, rectangle, clip, endPath, moveTo, lineTo, appendBezierCurve, closePath,
+  PDFHexString, beginText, endText, setFillingColor, setFontAndSize, setTextMatrix, showText,
 } = require("pdf-lib");
 const fs = require("fs");
 const path = require("path");
@@ -34,10 +39,53 @@ const BUILTIN_FONT_NAME = process.env.REPORT_ARABIC_FONT ? path.basename(ARABIC_
 let measuring; // fonts for the Arrange photos preview (measuring only, nothing is saved); made again when the font changes
 let builtin; // { bytes, kit, name } | null
 let custom = null; // the font set on Report settings: { bytes, kit, name }
+/**
+ * The font with every letter at an even position in its file. Some fonts (Kanz al-Lulu) have letters at odd positions,
+ * and the PDF library then cuts them wrongly when it puts only the used letters in a PDF: they print as blanks.
+ * A font that is fine already (or has no TrueType letters) is returned as it is.
+ */
+function evenLetters(input) {
+  const b = Buffer.from(input);
+  const tables = [];
+  for (let i = 0; i < b.readUInt16BE(4); i++) {
+    const at = 12 + i * 16;
+    tables.push({ tag: b.toString("latin1", at, at + 4), sum: b.readUInt32BE(at + 4), data: b.subarray(b.readUInt32BE(at + 8), b.readUInt32BE(at + 8) + b.readUInt32BE(at + 12)) });
+  }
+  const t = (tag) => tables.find((x) => x.tag === tag);
+  const [head, loca, glyf] = [t("head"), t("loca"), t("glyf")];
+  if (!head || !loca || !glyf || head.data.readInt16BE(50) !== 1) return b; // (short positions are always even)
+  const pos = Array.from({ length: loca.data.length >> 2 }, (_, i) => loca.data.readUInt32BE(i * 4));
+  if (pos.every((p) => p % 2 === 0)) return b;
+  const parts = [], newLoca = Buffer.alloc(loca.data.length);
+  let size = 0;
+  pos.forEach((p, i) => {
+    newLoca.writeUInt32BE(size, i * 4);
+    if (i + 1 >= pos.length) return;
+    const g = glyf.data.subarray(p, pos[i + 1]), pad = (4 - (g.length % 4)) % 4;
+    parts.push(g, Buffer.alloc(pad));
+    size += g.length + pad;
+  });
+  const sumOf = (d) => { let n = 0; for (let i = 0; i < d.length; i += 4) n = (n + (((d[i] << 24) | ((d[i + 1] || 0) << 16) | ((d[i + 2] || 0) << 8) | (d[i + 3] || 0)) >>> 0)) >>> 0; return n; };
+  glyf.data = Buffer.concat(parts); glyf.sum = sumOf(glyf.data);
+  loca.data = newLoca; loca.sum = sumOf(newLoca);
+  const dir = Buffer.from(b.subarray(0, 12 + tables.length * 16));
+  const out = [dir];
+  let at = dir.length;
+  tables.forEach((x, i) => {
+    dir.writeUInt32BE(x.sum, 12 + i * 16 + 4);
+    dir.writeUInt32BE(at, 12 + i * 16 + 8);
+    dir.writeUInt32BE(x.data.length, 12 + i * 16 + 12);
+    const pad = (4 - (x.data.length % 4)) % 4;
+    out.push(x.data, Buffer.alloc(pad));
+    at += x.data.length + pad;
+  });
+  return Buffer.concat(out);
+}
+const readFont = (input, name) => { const bytes = evenLetters(input); return { bytes, kit: fontkit.create(bytes), name }; };
 function arabicFont() {
   if (custom) return custom;
   if (builtin === undefined) {
-    try { const bytes = fs.readFileSync(ARABIC_FONT); builtin = { bytes, kit: fontkit.create(bytes), name: BUILTIN_FONT_NAME }; } catch {
+    try { builtin = readFont(fs.readFileSync(ARABIC_FONT), BUILTIN_FONT_NAME); } catch {
       builtin = null;
       console.warn(`[reports] Arabic font not found (${ARABIC_FONT}): reports show English names`);
     }
@@ -46,7 +94,7 @@ function arabicFont() {
 }
 /** The font set on Report settings (bytes of a .ttf / .otf), or null = the built-in one. */
 function setArabicFont(bytes, name) {
-  custom = bytes ? { bytes, kit: fontkit.create(bytes), name: name || "Uploaded font" } : null;
+  custom = bytes ? readFont(bytes, name || "Uploaded font") : null;
   measuring = undefined; // the preview's fonts are made again
 }
 // Letter sizes set on Report settings (pt): Jamaat names, descriptions. null = the size of the word in the format.
@@ -103,6 +151,24 @@ function rtlRuns(line) {
   return runs.map((r) => ({ ar: r.ar, text: r.ar ? rtlText(r.text) : r.text }));
 }
 const runsWidth = (font, runs, size) => runs.reduce((w, r, i) => w + font.widthOfTextAtSize(r.text, size) + (i ? font.widthOfTextAtSize(" ", size) : 0), 0);
+/**
+ * Draws one run. Some fonts (Kanz al-Lulu, unlike Al-Kanz) say where a mark goes on its letter (the marks of "اْ" and
+ * "دٌ"); the PDF library leaves that out, so those letters are placed one by one here.
+ */
+function drawRun(page, font, text, x, y, size, color) {
+  const { kit } = arabicFont();
+  const { glyphs, positions } = kit.layout(text);
+  if (!positions.some((p) => p.xOffset || p.yOffset)) { page.drawText(text, { x, y, size, font, color }); return; }
+  const codes = font.encodeText(text).asString(); // 4 digits a letter, in the order of glyphs
+  const k = size / kit.unitsPerEm;
+  const ops = [pushGraphicsState(), beginText(), setFillingColor(color), setFontAndSize(page.node.newFontDictionary(font.name, font.ref), size)];
+  glyphs.forEach((g, i) => {
+    const p = positions[i];
+    ops.push(setTextMatrix(1, 0, 0, 1, x + p.xOffset * k, y + p.yOffset * k), showText(PDFHexString.of(codes.slice(i * 4, i * 4 + 4))));
+    x += p.xAdvance * k;
+  });
+  page.pushOperators(...ops, endText(), popGraphicsState());
+}
 /** Draws the runs from the right edge leftwards (first run rightmost). */
 function drawRuns(page, font, runs, right, y, size, color) {
   const space = font.widthOfTextAtSize(" ", size);
@@ -110,7 +176,7 @@ function drawRuns(page, font, runs, right, y, size, color) {
   runs.forEach((r, i) => {
     if (i) x -= space;
     x -= font.widthOfTextAtSize(r.text, size);
-    page.drawText(r.text, { x, y, size, font, color });
+    drawRun(page, font, r.text, x, y, size, color);
   });
 }
 
@@ -120,8 +186,10 @@ class FormatError extends Error {
 
 const MM = 72 / 25.4; // points in a millimetre
 const LINE = 1.45; // line height of descriptions (x the letter size)
-const LAYOUT_V = 6; // older formats are read again (2: Title / Date / Description; 3: each Jamaat's whole place, left out when empty;
-// 4: the box around each name / title / date, to centre the text in it; 5: Category; 6: the shape of each Image box)
+const LAYOUT_V = 7; // older formats are read again (2: Title / Date / Description; 3: each Jamaat's whole place, left out when empty;
+// 4: the box around each name / title / date, to centre the text in it; 5: Category; 6: the shape of each Image box;
+// 7: last pages, centred descriptions, boxes drawn over the photos)
+const CENTERED_DESC = /^\{\{\s*description\s+cent(?:er|re)(?:e?d)?\s*\}\}$/i;
 const WORDS = { image: "image", jamiat: "jamiat", jamaat: "jamaat", title: "title", date: "date", description: "description", category: "category" };
 
 // ---------- small matrix helpers ([a b c d e f], PDF order) ----------
@@ -539,6 +607,7 @@ function textRuns(glyphs) {
 // labels of the design, not places.
 function placeholderOf(text) {
   const t = text.replace(/\s+/g, " ").trim();
+  if (CENTERED_DESC.test(t)) return "description";
   const braces = t.match(/^\{\{\s*([A-Za-z]+)\s*\}\}$/);
   if (braces) return WORDS[braces[1].toLowerCase()] || null;
   const m = t.match(/^([A-Za-z]+)$/);
@@ -563,13 +632,51 @@ function readingOrder(list, boxKey) {
  * remove: { words: [...], boxes: [...] }, photoSize: {w, h} (mm, from the first Image box) }.
  */
 async function analyze(bytes) {
+  const doc = await openFormat(bytes);
+  const main = analyzePage(doc, 0);
+  const n = doc.getPageCount();
+  const lasts = [];
+  for (let i = 1; i < n; i++) {
+    const at = `Page ${i + 1} of this PDF`;
+    let l;
+    try { l = analyzePage(doc, i); } catch (err) {
+      if (err instanceof FormatError) throw new FormatError(`${at}: ${err.message}`);
+      throw err;
+    }
+    const k = l.slots.length;
+    if (k >= main.slots.length) throw new FormatError(`${at} has ${k} Jamaat${k === 1 ? "" : "s"}. The first page must be the full one; the pages after it are for the end of the report, so each must have fewer Jamaats than the first page (${main.slots.length}).`);
+    if (lasts.some((x) => x.places === k)) throw new FormatError(`${at} has ${k} Jamaat${k === 1 ? "" : "s"}, like a page before it. Keep one page for each number of Jamaats.`);
+    if (!samePlaces(main, l)) throw new FormatError(`${at} doesn't match the first page: its Jamaats, Image boxes and texts must be at the same places (and the page the same size) as the first ${k === 1 ? "one" : k} on page 1.`);
+    lasts.push({ places: k, page: i, remove: l.remove });
+  }
+  return { ...main, lasts };
+}
+
+/** Whether the places of a last page are where the first places of the full page are (within about 1 mm). */
+function samePlaces(main, l) {
+  const near = (a, b) => ["x0", "y0", "x1", "y1"].every((c) => Math.abs(a[c] - b[c]) <= 3);
+  const all = (a, b, box) => a.length === b.length && a.every((x, i) => near(x[box], b[i][box]));
+  if (["w", "h", "x", "y"].some((c) => Math.abs(main.page[c] - l.page[c]) > 1) || main.page.rotate !== l.page.rotate) return false;
+  return all(main.title, l.title, "bbox") && all(main.date, l.date, "bbox") && l.slots.every((s, k) => {
+    const m = main.slots[k];
+    return all(m.images, s.images, "box") && all(m.description, s.description, "area") && ["jamaat", "jamiat", "category"].every((c) => all(m[c], s[c], "bbox"));
+  });
+}
+
+const MAX_FORMAT_PAGES = 12;
+async function openFormat(bytes) {
   let doc;
   try { doc = await PDFDocument.load(bytes, { updateMetadata: false }); } catch {
     throw new FormatError("This file couldn't be read as a PDF. Save it again as a PDF and upload it.");
   }
   if (doc.isEncrypted) throw new FormatError("This PDF is protected with a password. Save it without protection and upload it again.");
-  if (doc.getPageCount() !== 1) throw new FormatError(`The format must be one page (this PDF has ${doc.getPageCount()} pages). The page is repeated to make the report.`);
-  const page = doc.getPage(0);
+  if (doc.getPageCount() > MAX_FORMAT_PAGES) throw new FormatError(`This PDF has ${doc.getPageCount()} pages. A format is one page (repeated to make the report), with, if wanted, a page for each smaller number of Jamaats on the last page.`);
+  return doc;
+}
+
+/** One page of a format PDF (see analyze). */
+function analyzePage(doc, index) {
+  const page = doc.getPage(index);
   const mb = page.getMediaBox();
   const pageBox = { x0: mb.x, y0: mb.y, x1: mb.x + mb.width, y1: mb.y + mb.height };
   const { glyphs, shapes } = readPage(doc, page);
@@ -583,7 +690,7 @@ async function analyze(bytes) {
     if (!kind) continue;
     const letters = r.glyphs.filter((g) => !/^\s$/.test(g.uni));
     const bbox = letters.reduce((acc, g) => union(acc, g.bbox), null);
-    found[kind].push({ kind, glyphs: r.glyphs, bbox, size: Math.max(...letters.map((g) => g.size)), fill: letters[0].fill, bold: letters.some((g) => g.bold) });
+    found[kind].push({ kind, glyphs: r.glyphs, bbox, size: Math.max(...letters.map((g) => g.size)), fill: letters[0].fill, bold: letters.some((g) => g.bold), centered: CENTERED_DESC.test(r.text.replace(/\s+/g, " ").trim()) });
   }
   if (!found.jamaat.length) {
     throw new FormatError("The word \"Jamaat\" wasn't found. Type Jamaat (on its own) where each Jamaat's name goes — one for each Jamaat on the page.");
@@ -605,6 +712,7 @@ async function analyze(bytes) {
     const s = smallest(im.bbox, false);
     im.box = s ? s.bbox : im.bbox;
     im.hasShape = !!s;
+    im.last = s ? shapes.indexOf(s) : -1; // when it is drawn
     // the box's outline (e.g. rounded corners): the photo is cut to it, inside its border
     im.outline = s && s.segs && s.segs.length && s.segs.length <= 400
       ? { segs: s.segs.map((g) => [g[0], ...g.slice(1).map(round)]), lw: round(Math.min(s.lw || 0, 20)) } : null;
@@ -710,6 +818,28 @@ async function analyze(bytes) {
     s.empty = [...instances.values()].filter((it) => it.boxes.every((b) => contains(region, b, 2))).map((it) => ({ stream: it.stream, op: it.op }));
   });
 
+  // Boxes around texts that lie partly over a photo and are drawn after it (e.g. a category label across the bottom of
+  // the photos): drawn again over the photos.
+  for (const s of slots) {
+    s.over = [];
+    for (const t of [...s.jamaat, ...s.jamiat, ...s.category]) {
+      if (!t.frame || s.over.some((o) => o.box === t.frame)) continue;
+      const own = shapes.map((x, i) => ({ x, i })).filter(({ x }) => x.segs && ["x0", "y0", "x1", "y1"].every((c) => Math.abs(x.bbox[c] - t.frame[c]) <= 1));
+      if (!own.length) continue;
+      const top = Math.max(...own.map(({ i }) => i));
+      // its outline: the border, or a shape with rounded corners (a plain fill may be cut to them by a clip)
+      const curved = (x) => x.segs.some((g) => g[0] === "c");
+      const shape = (own.find(({ x }) => x.stroked && curved(x)) || own.find(({ x }) => curved(x)) || own.find(({ x }) => x.stroked) || own[0]).x;
+      const covers = s.images.some((im) => im.hasShape && area(inter(im.box, t.frame)) > 1 && !holds(t.frame, center(im.box)) && im.last < top);
+      if (covers) s.over.push({ box: t.frame, outline: { segs: shape.segs.map((g) => [g[0], ...g.slice(1).map(round)]), lw: round(Math.min(20, Math.max(...own.map(({ x }) => x.lw || 0)))) } });
+    }
+  }
+
+  // (the commands that draw them: left out of the copy of a photo's box that is moved with a centred photo)
+  const overBoxes = slots.flatMap((s) => s.over.map((o) => o.box));
+  const overOps = !overBoxes.length ? [] : [...instances.values()]
+    .filter((it) => it.boxes.every((b) => overBoxes.some((o) => contains(o, b, 2)))).map((it) => ({ stream: it.stream, op: it.op }));
+
   const ref = (g) => ({ stream: g.stream, op: g.op, part: g.part, idx: g.idx, bytes: g.bytes, adjN: round(g.adjN) });
   const text = (t) => ({ bbox: rbox(t.bbox), size: round(t.size), fill: t.fill.map(round), bold: t.bold, align: t.align, maxW: round(t.maxW), frame: t.frame ? rbox(t.frame) : null });
   const first = images[0];
@@ -720,8 +850,9 @@ async function analyze(bytes) {
       jamaat: s.jamaat.map(text),
       jamiat: s.jamiat.map(text),
       images: s.images.map((im) => ({ word: rbox(im.bbox), box: rbox(im.box), hasShape: im.hasShape, outline: im.outline })),
-      description: s.description.map((d) => ({ ...text(d), area: rbox(d.area) })),
+      description: s.description.map((d) => ({ ...text(d), area: rbox(d.area), ...(d.centered ? { centered: true } : {}) })),
       category: s.category.map((c) => ({ ...text(c), image: c.image })), // image: the photo box it is for (null = all)
+      ...(s.over.length ? { over: s.over.map((o) => ({ box: rbox(o.box), outline: o.outline })) } : {}),
       place: rbox(s.place),
       empty: s.empty,
     })),
@@ -730,6 +861,7 @@ async function analyze(bytes) {
     remove: {
       words: allWords.flatMap((w) => w.glyphs.map(ref)),
       boxes: boxRemove,
+      ...(overOps.length ? { over: overOps } : {}),
     },
     // photo size to start with: a little inside the first box (the Super Admin can change it)
     photoSize: { w: Math.max(5, Math.floor((first.box.x1 - first.box.x0) / MM) - 4), h: Math.max(5, Math.floor((first.box.y1 - first.box.y0) / MM) - 4) },
@@ -750,7 +882,8 @@ function describe(layout) {
     + `${jt ? (jt === n ? ", with the Jamiat name" : `, Jamiat name for ${jt} of them`) : ", no Jamiat name"}`
     + `${ds ? (ds === n ? ", a description box" : `, a description box for ${ds} of them`) : ""}`
     + `${cs.length ? `, the category${each ? " of each photo" : " of the photos"}${cs.length === n ? "" : ` for ${cs.length} of them`}` : ""}`
-    + `${head.length ? `; ${head.join(" and ")} at the top` : ""}.`;
+    + `${head.length ? `; ${head.join(" and ")} at the top` : ""}`
+    + `${(layout.lasts || []).length ? `; its own last page for ${layout.lasts.map((l) => l.places).sort((a, b) => a - b).join(", ").replace(/, (\d+)$/, " or $1")} Jamaat${layout.lasts.length === 1 && layout.lasts[0].places === 1 ? "" : "s"}` : ""}.`;
 }
 
 // ---------- changing the page ----------
@@ -760,10 +893,12 @@ const fmt = (n) => String(Math.round(n * 1000) / 1000);
 /**
  * A copy of the format page without the placeholder words (and, if asked, without the Image boxes), and without the
  * drawing commands in `drop` ({stream, op}: the places of Jamaats that aren't on this page).
+ * last = one of layout.lasts: that page of the PDF instead of the first. The result's changedPage = that page.
  */
-async function variant(bytes, layout, removeBoxes, drop = []) {
+async function variant(bytes, layout, removeBoxes, drop = [], last = null) {
   const doc = await PDFDocument.load(bytes, { updateMetadata: false });
-  const page = doc.getPage(0);
+  const page = doc.getPage(last ? last.page : 0);
+  const { remove } = last || layout;
   const { streams } = readPage(doc, page);
   const edits = new Map(); // stream -> Map(op index -> { glyphs: [], drop: bool })
   const at = (stream, op) => {
@@ -772,8 +907,8 @@ async function variant(bytes, layout, removeBoxes, drop = []) {
     if (!m.has(op)) m.set(op, { glyphs: [], drop: false });
     return m.get(op);
   };
-  for (const g of layout.remove.words) at(g.stream, g.op).glyphs.push(g);
-  if (removeBoxes) for (const b of layout.remove.boxes) at(b.stream, b.op).drop = true;
+  for (const g of remove.words) at(g.stream, g.op).glyphs.push(g);
+  if (removeBoxes) for (const b of remove.boxes) at(b.stream, b.op).drop = true;
   for (const d of drop) at(d.stream, d.op).drop = true;
 
   for (const [key, changes] of edits) {
@@ -827,6 +962,7 @@ async function variant(bytes, layout, removeBoxes, drop = []) {
       doc.context.assign(ref, fresh);
     }
   }
+  doc.changedPage = page; // the page asked for (the others are as they were)
   return doc;
 }
 
@@ -846,12 +982,13 @@ function inkOf(ar, runs) {
   const k = 1 / kit.unitsPerEm;
   let top = 0, bottom = 0;
   for (const r of runs) {
-    for (const g of kit.layout(r.text).glyphs) {
-      const b = g.bbox;
-      if (!b || !Number.isFinite(b.maxY) || b.maxY === b.minY) continue;
-      top = Math.max(top, b.maxY * k);
-      bottom = Math.min(bottom, b.minY * k);
-    }
+    const { glyphs, positions } = kit.layout(r.text);
+    glyphs.forEach((g, i) => {
+      const b = g.bbox, up = positions[i].yOffset;
+      if (!b || !Number.isFinite(b.maxY) || b.maxY === b.minY) return;
+      top = Math.max(top, (b.maxY + up) * k);
+      bottom = Math.min(bottom, (b.minY + up) * k);
+    });
   }
   return top > bottom ? { top, bottom } : { top: 0.7, bottom: -0.2 };
 }
@@ -919,14 +1056,15 @@ function textMaker(fonts) {
     const fits = () => lines.length * size * LINE <= h && lines.every((l) => lineWidth(l, size) <= w);
     while (size > 5 && !fits()) { size -= 0.5; lines = wrap(size); }
     const out = [];
+    const mid = (A.x0 + A.x1) / 2;
     let y = A.y1 - pad - size;
     for (const l of lines) {
       if (y < A.y0 - size) break;
       const lw = l ? lineWidth(l, size) : 0;
-      if (l) out.push(ar ? { runs: rtlRuns(l), plain: l, x: A.x1 - pad - lw, w: lw, base: y } : { text: safe(l), plain: safe(l), x: A.x0 + pad, w: lw, base: y });
+      if (l) out.push(ar ? { runs: rtlRuns(l), plain: l, x: d.centered ? mid - lw / 2 : A.x1 - pad - lw, w: lw, base: y } : { text: safe(l), plain: safe(l), x: d.centered ? mid - lw / 2 : A.x0 + pad, w: lw, base: y });
       y -= size * LINE;
     }
-    return { ar, font, size, color: colorOf(d.fill), lines: out, anchor: [ar ? A.x1 - pad : A.x0 + pad, A.y1 - pad] };
+    return { ar, font, size, color: colorOf(d.fill), lines: out, anchor: [d.centered ? mid : ar ? A.x1 - pad : A.x0 + pad, A.y1 - pad] };
   };
   return { line, paragraph };
 }
@@ -976,7 +1114,7 @@ async function measureFonts() {
  * the title and date (mm from the page's top-left). Texts: { font: "kanz" | "helv" | "helvb", size, color,
  * lines: [{ t, x, w, base }], anchor: [x, y], rtl } in mm (y down).
  */
-async function arrangeView({ layout, photoSize, groups, heading = {} }) {
+async function arrangeView({ layout, photoSize, groups, heading = {}, categoryNames }) {
   const fonts = await measureFonts();
   const T = textMaker(fonts);
   const mm = (v) => Math.round((v / MM) * 100) / 100;
@@ -1004,6 +1142,7 @@ async function arrangeView({ layout, photoSize, groups, heading = {} }) {
         return { ...boxView(b, o), ...(r > 0.3 ? { r: mm(r) } : {}) };
       }),
       frames: [...texts.map((t) => t.frame).filter(Boolean), ...(s.description || []).map((d) => d.area)].map((b) => boxView(b, o)),
+      over: (s.over || []).map((v) => { const r = cornerOf(v.box, { segs: v.outline.segs.map((q) => [q[0], ...q.slice(1).slice(-2)]) }), g = (v.outline.lw || 0) / 2; return { ...boxView({ x0: v.box.x0 - g, y0: v.box.y0 - g, x1: v.box.x1 + g, y1: v.box.y1 + g }, o), ...(r > 0.3 ? { r: mm(r + g) } : {}) }; }), // drawn over the photos
     };
   });
   const S = layout.slots.length;
@@ -1025,8 +1164,8 @@ async function arrangeView({ layout, photoSize, groups, heading = {} }) {
         // each Category word: for one photo box (`image`), drawn for every category of the Jamaat's photos (the one
         // shown is that of the photo in the box, which can be swapped); else the categories of the chosen photos
         category: (s.category || []).map((t) => (t.image != null
-          ? { image: t.image, by: Object.fromEntries((g.allCategories || []).map((c) => [c, view(T.line(t, c, c), o)])) }
-          : { image: null, all: view(T.line(t, categoriesText(g.categories), categoriesText(g.categories)), o) })),
+          ? { image: t.image, by: Object.fromEntries((g.allCategories || []).map((c) => [c, view(categoryLine(T, t, [c], categoryNames), o)])) }
+          : { image: null, all: view(categoryLine(T, t, g.categories, categoryNames), o) })),
       };
     }),
   };
@@ -1117,26 +1256,27 @@ function cornerOf(box, outline) {
  *   moved / resized on Arrange photos (see adjustSpec)
  *   (each group may have a description + descriptionLang: printed in its "Description" box, and adjust:
  *   { jamaat, jamiat, description } = its texts moved / resized on Arrange photos)
+ * @param {Map<string,string>} [o.categoryNames]  category name -> its Lisan ud Dawat name (Report settings)
  * @returns {Promise<{ bytes: Uint8Array, pages: number, failed: number }>}
  */
-async function buildReport({ bytes, layout, photoSize, groups, loadPhoto, title = "Report", heading = {} }) {
+async function buildReport({ bytes, layout, photoSize, groups, loadPhoto, title = "Report", heading = {}, categoryNames }) {
   const out = await PDFDocument.create();
   out.setTitle(title);
   out.setCreator("Umoor Sehhat");
   out.setProducer("Umoor Sehhat");
-  const [withBoxes, noBoxes] = await Promise.all([variant(bytes, layout, false), variant(bytes, layout, true)]);
+  const [withBoxes, noBoxes] = await Promise.all([variant(bytes, layout, false, layout.remove.over), variant(bytes, layout, true)]);
   // The format's page as it is seen (its MediaBox: a page whose box doesn't start at 0, 0 is moved to 0, 0, like
   // everything drawn on it; pdf-lib's default would leave it unmoved, so photos and names would sit off the design)
   const embedSeen = async (src) => {
     const d = src instanceof PDFDocument ? src : await PDFDocument.load(src, { updateMetadata: false });
-    const pg = d.getPage(0);
+    const pg = d.changedPage || d.getPage(0);
     return out.embedPage(pg, { left: P.x, bottom: P.y, right: P.x + P.w, top: P.y + P.h });
   };
   const P = layout.page;
   const A = await embedSeen(withBoxes);
   const B = await embedSeen(noBoxes);
   const fonts = { r: await out.embedFont(StandardFonts.Helvetica), b: await out.embedFont(StandardFonts.HelveticaBold) };
-  if (groups.some((g) => arabicOf(g.jamiatAr) || arabicOf(g.jamaatAr) || arabicOf(g.description) || (g.categories || []).some(arabicOf)) || arabicOf(heading.title) || arabicOf(heading.date)) {
+  if (groups.some((g) => arabicOf(g.jamiatAr) || arabicOf(g.jamaatAr) || arabicOf(g.description) || (g.categories || []).some((c) => arabicOf(categoryAr(c, categoryNames)))) || arabicOf(heading.title) || arabicOf(heading.date)) {
     out.registerFontkit(fontkit);
     fonts.ar = await out.embedFont(arabicFont().bytes, { subset: true });
   }
@@ -1147,7 +1287,9 @@ async function buildReport({ bytes, layout, photoSize, groups, loadPhoto, title 
   // The last page may have fewer Jamaats than places: those places are left out (not drawn empty).
   const onLast = groups.length - (pages - 1) * S;
   let Last = B;
-  if (onLast < S) {
+  const ending = (layout.lasts || []).find((l) => l.places === onLast); // the format's own page for this many
+  if (ending) Last = await embedSeen(await variant(bytes, layout, true, [], ending));
+  else if (onLast < S) {
     const drop = layout.slots.slice(Math.max(0, onLast)).flatMap((s) => s.empty || []);
     if (drop.length) Last = await embedSeen(await variant(bytes, layout, true, drop));
   }
@@ -1160,7 +1302,8 @@ async function buildReport({ bytes, layout, photoSize, groups, loadPhoto, title 
   for (let p = 0; p < pages; p++) {
     const page = out.addPage([P.w, P.h]);
     if (P.rotate) page.setRotation(degrees(P.rotate));
-    page.drawPage(p === pages - 1 ? Last : B, { x: 0, y: 0 });
+    const back = p === pages - 1 ? Last : B;
+    page.drawPage(back, { x: 0, y: 0 });
     const X = (x) => x - P.x;
     const Y = (y) => y - P.y;
     (layout.title || []).forEach((t) => put(page, T.line(t, heading.title, heading.titleLang === "en" ? "" : heading.title), hAdj.title));
@@ -1230,6 +1373,12 @@ async function buildReport({ bytes, layout, photoSize, groups, loadPhoto, title 
         page.drawImage(img, { x: X(at.x), y: Y(at.y), width: at.w, height: at.h });
         page.pushOperators(popGraphicsState());
       });
+      // boxes of texts lying over the photos (e.g. a category label): drawn again, over them
+      (slot.over || []).forEach((v) => {
+        page.pushOperators(pushGraphicsState(), ...outlineOps(v.box, v.outline, 0, 0, (v.outline.lw || 0) / 2, X, Y), clip(), endPath());
+        page.drawPage(back, { x: 0, y: 0 });
+        page.pushOperators(popGraphicsState());
+      });
       // names: the Arabic name in Al-Kanz; the English name when there is no Arabic one
       const adj = g.adjust || {};
       slot.jamaat.forEach((t) => put(page, T.line(t, g.jamaat, g.jamaatAr, textSizes.jamaat), adj.jamaat));
@@ -1238,11 +1387,11 @@ async function buildReport({ bytes, layout, photoSize, groups, loadPhoto, title 
       // categories: a word for one box shows the category of the photo there (moved with it when the photos are
       // centred); a word for all shows the categories of every photo shown
       (slot.category || []).forEach((t) => {
-        if (t.image == null) { const c = categoriesText(loaded.map((x) => x.category)); put(page, T.line(t, c, c), adj.category); return; }
+        if (t.image == null) { put(page, categoryLine(T, t, loaded.map((x) => x.category), categoryNames), adj.category); return; }
         const it = loaded[t.image];
         if (!it || !it.category) return;
         const [dx, dy] = [spots[t.image][0] - centres[t.image][0], spots[t.image][1] - centres[t.image][1]];
-        put(page, moveSpec(T.line(t, it.category, it.category), dx, dy), adj.category);
+        put(page, moveSpec(categoryLine(T, t, [it.category], categoryNames), dx, dy), adj.category);
       });
     }
   }
@@ -1254,8 +1403,17 @@ function moveSpec(spec, dx, dy) {
   if (!spec || (!dx && !dy)) return spec;
   return { ...spec, anchor: [spec.anchor[0] + dx, spec.anchor[1] + dy], lines: spec.lines.map((l) => ({ ...l, x: l.x + dx, base: l.base + dy })) };
 }
-/** The categories of some photos, each once, in their order ("Tibb, Riyadah"). */
-const categoriesText = (list) => [...new Set((list || []).filter(Boolean))].join(", ");
+const categoryAr = (name, names) => (names && names.get(name)) || name;
+/**
+ * The categories of some photos, each once, in their order ("Tibb, Riyadah"): in Lisan ud Dawat when each of them has
+ * a name the font can show, else all in English.
+ */
+function categoryLine(T, t, list, names) {
+  const en = [...new Set((list || []).filter(Boolean))];
+  const ar = en.map((c) => categoryAr(c, names));
+  const comma = missingLetters("،").length ? ", " : "، ";
+  return T.line(t, en.join(", "), ar.every((c) => arabicPlain(c)) ? ar.join(comma) : "");
+}
 
 // Sample heading / description (Arabic, so the Super Admin sees how Media's Arabic text sits on the page)
 const SAMPLE_HEADING = { title: "عنوان التقرير", date: "٢٩ ربيع الآخر ١٤٤٨" };

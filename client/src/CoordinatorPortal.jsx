@@ -47,7 +47,7 @@ export default function CoordinatorPortal({ path, user, onSignOut, onAuthExpired
     document.addEventListener("visibilitychange", onShow);
     return () => { alive = false; clearInterval(t); document.removeEventListener("visibilitychange", onShow); };
   }, [page]);
-  useEffect(() => { const b = document.title; document.title = `${PAGES[page]} · Umoor Sehhat`; return () => { document.title = b; }; }, [page]);
+  useEffect(() => { const b = document.title; document.title = `${PAGES[page]} · Activity Followup`; return () => { document.title = b; }; }, [page]);
 
   const nav = [
     { to: "/coordinator", label: "Home", icon: <HomeIcon /> },

@@ -6,6 +6,7 @@ import { confirmDialog } from "./components/ConfirmDialog";
 import { AuthError, activitiesList, activityCreate, activityDelete, activityUpdate, isServerStarting, variableCreate, variableDelete, variableUpdate } from "./lib/api";
 import { lower, plural } from "./lib/helpers";
 
+const JAMAAT_VAR = "jamaat"; // always there: the Jamaat's own name
 const blank = { id: "", name: "", description: "", categoryId: "" };
 const fmtDate = (d) => (d ? new Date(d).toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" }) : "");
 
@@ -29,7 +30,7 @@ export default function Activities({ embedded, nav, page, user, onSignOut, onAut
   useEffect(() => {
     if (embedded) return undefined;
     const before = document.title;
-    document.title = "Activities · JC Portal";
+    document.title = "Activities · Activity Followup";
     return () => { document.title = before; };
   }, [embedded]);
 
@@ -93,7 +94,7 @@ export default function Activities({ embedded, nav, page, user, onSignOut, onAut
   else {
     const { categories, activities, limits } = data;
     const variables = data.variables || [];
-    const known = new Set(variables.map((v) => v.name));
+    const known = new Set([JAMAAT_VAR, ...variables.map((v) => v.name)]);
     const insertVar = (name) => setForm((f) => ({ ...f, description: `${f.description}${f.description && !/\s$/.test(f.description) ? " " : ""}{${name}}` }));
     const q = lower(query);
     const shown = activities.filter((a) => (!catFilter || a.categoryId === catFilter)
@@ -104,7 +105,7 @@ export default function Activities({ embedded, nav, page, user, onSignOut, onAut
         <section className="page-head">
           <div className="page-title">
             <h1>Activities</h1>
-            <p className="page-sub">Each activity has a name, a description and a category. Names and descriptions can be in English or Arabic.{" "}
+            <p className="page-sub">Each activity has a name, a description and a category. Names and descriptions can be in English or Lisan ud Dawat.{" "}
               {plural(activities.length, "activity", "activities")}{categories.length ? `: ${categories.map((c) => `${c.name} ${countIn(c.id)}`).join(" · ")}` : ""}.</p>
           </div>
         </section>
@@ -121,18 +122,17 @@ export default function Activities({ embedded, nav, page, user, onSignOut, onAut
           <form className="field-form act-form" onSubmit={submit}>
             <label className="field">
               <span className="field-label">Activity Name</span>
-              <input className="input" dir="auto" value={form.name} maxLength={limits.name} placeholder="Activity name (English or Arabic)"
+              <input className="input" dir="auto" value={form.name} maxLength={limits.name} placeholder="Activity name (English or Lisan ud Dawat)"
                 onChange={(e) => setForm({ ...form, name: e.target.value })} />
             </label>
             <label className="field">
               <span className="field-label">Description</span>
               <textarea className="input" dir="auto" rows={3} value={form.description} maxLength={limits.description} placeholder="Optional. E.g. From badminton {people} people benefitted"
                 onChange={(e) => setForm({ ...form, description: e.target.value })} />
-              {variables.length > 0 && (
-                <span className="var-insert"><span className="field-hint">Add a variable:</span>
+              <span className="var-insert"><span className="field-hint">Add a variable:</span>
+                  <button type="button" className="mini-btn" onClick={() => insertVar(JAMAAT_VAR)} title="The Jamaat's own name">{`{${JAMAAT_VAR}}`}</button>
                   {variables.map((v) => <button key={v.id} type="button" className="mini-btn" onClick={() => insertVar(v.name)} title={`Blank answer: “${v.fallback || "(nothing)"}”`}>{`{${v.name}}`}</button>)}
                 </span>
-              )}
               {varsIn(form.description).filter((n) => !known.has(n)).length > 0 && (
                 <span className="ann-warn">Not a variable: {varsIn(form.description).filter((n) => !known.has(n)).map((n) => `{${n}}`).join(", ")}. Add it under Description variables below, or check the spelling.</span>
               )}
@@ -249,7 +249,7 @@ function Variables({ variables, activities, busy, run }) {
       <div className="panel-head">
         <div>
           <h2>Description variables</h2>
-          <p>Write a variable in a description as <b>{"{name}"}</b>, e.g. “From badminton <b>{"{people}"}</b> people benefitted”. In each Jamaat's report it is replaced by the answer to the form question tagged with it (Form builder → the question → “Fills the variable”). If that answer is left blank, the <b>fallback</b> is used (e.g. “many”).</p>
+          <p>Write a variable in a description as <b>{"{name}"}</b>, e.g. “From badminton <b>{"{people}"}</b> people benefitted”. In each Jamaat's report it is replaced by the answer to the form question tagged with it (Form builder → the question → “Fills the variable”). If that answer is left blank, the <b>fallback</b> is used (e.g. “many”). <b>{"{jamaat}"}</b> is always there: it is replaced by the Jamaat's own name.</p>
         </div>
       </div>
       <form className="field-form act-form var-form" onSubmit={submit}>

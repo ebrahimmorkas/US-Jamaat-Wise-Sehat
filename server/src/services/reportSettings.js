@@ -74,7 +74,7 @@ async function checkFont(bytes) {
   if (!(sig === "\x00\x01\x00\x00" || sig === "OTTO" || sig === "true")) throw new InputError("That file isn't a TrueType / OpenType font. Upload a .ttf or .otf file (not .woff or a .zip).");
   let kit;
   try { kit = fontkit.create(bytes); } catch { throw new InputError("This font file couldn't be read. Try another copy of the font (.ttf or .otf)."); }
-  if (!kit.hasGlyphForCodePoint(0x0627) || !kit.hasGlyphForCodePoint(0x0628)) throw new InputError("This font has no Arabic letters, so it can't write Lisan ud Dawat. Choose a font with Arabic letters.");
+  if (!kit.hasGlyphForCodePoint(0x0627) || !kit.hasGlyphForCodePoint(0x0628)) throw new InputError("This font has no Lisan ud Dawat letters. Choose another font.");
   try { // the PDF library must be able to put it in a PDF
     const doc = await PDFDocument.create();
     doc.registerFontkit(fontkit);

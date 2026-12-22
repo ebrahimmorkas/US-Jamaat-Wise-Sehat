@@ -2420,6 +2420,7 @@ a.em-file:hover { border-color: var(--brand); }
 .rp-fmt-name { font-size: 15.5px; }
 .rp-fmt-edit { margin: 14px 0 6px; }
 .rp-mm { width: 150px; }
+.rp-cat-names { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 14px; margin: 14px 0; }
 .rp-del { color: var(--t-bad); }
 .rp-fmt-actions .is-disabled { opacity: .6; pointer-events: none; }
 .rp-count { display: flex; gap: 10px; align-items: flex-end; }
@@ -2616,6 +2617,7 @@ textarea.input.kanz-input { min-height: 96px; resize: vertical; }
 .rp-arr-stage { position: relative; }
 .rp-arr-frame { position: absolute; overflow: hidden; background: var(--surface); border: 1px dashed var(--border-strong); border-radius: 2px; cursor: grab; touch-action: none; user-select: none; }
 .rp-arr-frame:active { cursor: grabbing; }
+.rp-arr-over { position: absolute; pointer-events: none; }
 .rp-arr-frame:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
 .rp-arr-frame img { position: absolute; max-width: none; pointer-events: none; }
 .rp-arr-tools { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-top: 10px; }

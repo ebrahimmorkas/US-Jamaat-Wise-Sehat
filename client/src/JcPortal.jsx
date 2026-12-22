@@ -70,7 +70,7 @@ export default function JcPortal({ user, onSignOut, onAuthExpired, theme, onTogg
 
   useEffect(() => {
     const before = document.title;
-    document.title = "Fill form · JC Portal";
+    document.title = "Fill form · Activity Followup";
     return () => { document.title = before; };
   }, []);
 

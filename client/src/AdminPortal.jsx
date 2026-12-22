@@ -37,7 +37,7 @@ export default function AdminPortal({ path, user, onSignOut, onAuthExpired, them
 
   useEffect(() => {
     const before = document.title;
-    document.title = "Super Admin · Umoor Sehhat";
+    document.title = "Super Admin · Activity Followup";
     return () => { document.title = before; };
   }, []);
 

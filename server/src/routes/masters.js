@@ -51,10 +51,10 @@ function notDeletedOrThrow(doc) {
   return doc;
 }
 
-/** Arabic name (shown in reports): single spaces, at most 200 characters; "" = none. */
+/** Lisan ud Dawat name (shown in reports): single spaces, at most 200 characters; "" = none. */
 function parseArabic(v) {
   const s = String(v == null ? "" : v).replace(/\s+/g, " ").trim();
-  if (s.length > 200) throw new InputError("The Arabic name is too long (max 200 characters).");
+  if (s.length > 200) throw new InputError("The Lisan ud Dawat name is too long (max 200 characters).");
   return s;
 }
 
@@ -64,8 +64,8 @@ function parseActive(v) {
 }
 
 // Audit trail: which fields are compared, with readable labels.
-const JAMIAT_FIELDS = [["name", "Name"], ["nameAr", "Arabic name"], ["isActive", "Active"]];
-const JAMAAT_FIELDS = [["jamiatName", "Jamiat"], ["name", "Name"], ["nameAr", "Arabic name"], ["mauzeType", "Mauze Type"], ["houseCount", "House Count"], ["children", "Children"], ["isActive", "Active"]];
+const JAMIAT_FIELDS = [["name", "Name"], ["nameAr", "Lisan ud Dawat name"], ["isActive", "Active"]];
+const JAMAAT_FIELDS = [["jamiatName", "Jamiat"], ["name", "Name"], ["nameAr", "Lisan ud Dawat name"], ["mauzeType", "Mauze Type"], ["houseCount", "House Count"], ["children", "Children"], ["isActive", "Active"]];
 const jamiatTarget = (j) => ({ type: "jamiat", id: String(j._id), label: j.name });
 const jamaatTarget = (jm, jamiatName) => ({ type: "jamaat", id: String(jm._id), label: `${jm.name} (${jamiatName})` });
 // Plain copy of a Jamaat with its Jamiat's name (so the trail shows names, not ids).

@@ -4,7 +4,7 @@ const config = require("../config");
 const { isDbReady } = require("../db");
 const User = require("../models/User");
 const { notDeleted } = require("../lib/softDelete");
-const { parseGmail } = require("../lib/gmail");
+const { parseEmail } = require("../lib/email");
 const { verifyGoogleCredential } = require("../lib/google");
 const auth = require("../services/auth");
 const { audit } = require("../services/audit");
@@ -38,9 +38,9 @@ router.get("/config", (req, res) => {
   res.json({ googleClientId: config.googleClientId, devLogin: devLoginAllowed(req), realtime: realtime.clientConfig() });
 });
 
-// Signs in the user registered with this Gmail (any role). Only Gmails added by a Super Admin get in.
+// Signs in the user registered with this email (any role). Only addresses added by a Super Admin get in.
 async function signIn(req, res, { email, sub, name, method }) {
-  const g = parseGmail(email);
+  const g = parseEmail(email);
   const user = g.error ? null : await User.findOne({ emailKey: g.emailKey, ...notDeleted() }).select("+googleSub");
 
   const refuse = (reason, message, code) => {
@@ -51,7 +51,7 @@ async function signIn(req, res, { email, sub, name, method }) {
     return refuse(user ? "deleted" : "not_registered", `${email} is not registered. Ask the Super Admin to add this Google account.`, "NOT_REGISTERED");
   }
   if (!user.isActive) return refuse("inactive", "This account has been deactivated. Contact the Super Admin.", "USER_INACTIVE");
-  // The Gmail address was given to someone else's Google account? (Google ids never change.)
+  // The address was given to someone else's Google account? (Google ids never change.)
   if (sub && user.googleSub && user.googleSub !== sub) return refuse("google_account_mismatch", "This Google account does not match the registered one. Contact the Super Admin.", "ACCOUNT_MISMATCH");
 
   if (sub && !user.googleSub) user.googleSub = sub;

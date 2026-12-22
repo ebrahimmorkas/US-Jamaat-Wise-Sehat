@@ -7,7 +7,7 @@ import {
   AuthError, isServerStarting, reportFormats, reportFormatAdd, reportFormatSave, reportFormatReplace, reportFormatDelete,
   reportFormatFile, reportFormatSample, reportForms, reportPhotos, reportSetCount, reportPick, reportPhotoFile, reportHeading, reportDescription, reportPhotoAdd, reportPhotoDelete,
   reportGenerate, reportJob, reportJobFile, reportHistory, reportArrange, reportHeadingLayout, reportFormatDesign, reportScope,
-  reportSettings, reportSettingsSave, reportFontUpload, reportFontReset,
+  reportSettings, reportSettingsSave, reportFontUpload, reportFontReset, reportCategoryNames, reportCategoryNamesSave,
 } from "./lib/api";
 import { pdfPageImage } from "./lib/pdfImage";
 import { lower, plural } from "./lib/helpers";
@@ -41,7 +41,7 @@ const SUB = {
   generate: "Choose a form and a format, then Generate: the format's page is repeated with each Jamaat's name and photos (Jamiat, then Jamaat A–Z). You also get a separate list of the Jamaats that haven't filled the form.",
   photos: "Type the report's title and date, then choose which photos of each Jamaat go in the report and write its description. First type how many photos each Jamaat gets; a Jamaat you don't choose for gets its first photos. Everything is saved as you go.",
   settings: "The font and letter sizes of the reports. Changes are used for every report made after saving (and in Arrange photos and Sample PDF).",
-  formats: "Upload the report's page as a one-page PDF: borders, background, a box with the word Image where each photo goes, and the words Jamiat and Jamaat where the names go. The page is repeated to make the report.",
+  formats: "Upload the report's page as a PDF: borders, background, a box with the word Image where each photo goes, and the words Jamiat and Jamaat where the names go. The page is repeated to make the report.",
 };
 const SUB_MEDIA = "Choose a form and a format, then Generate: the format's page is repeated with each Jamaat's name and photos (Jamiat, then Jamaat A–Z).";
 const STATE = { open: "Open", not_started: "Not started", closed: "Closed" };
@@ -593,6 +593,9 @@ function ArrangeJamaat({ j, texts, page, place, bg, code, fail }) {
           {boxes.map((b, n) => (
             <Frame key={`${n}-${items[n].i}`} b={b} scale={scale} photo={j.photos[items[n].i]} crop={items[n].crop} onCrop={(c) => setCrop(n, c)} n={n} />
           ))}
+          {bg && (place.over || []).map((b, n) => ( // boxes of the design that lie over the photos (e.g. a category label)
+            <div key={`over-${n}`} className="rp-arr-over" style={{ left: b.x * scale, top: b.y * scale, width: b.w * scale, height: b.h * scale, borderRadius: (b.r || 0) * scale, ...designStyle(bg, scale, place.x + b.x, place.y + b.y) }} />
+          ))}
           <TextLayer w={place.w} h={place.h} oy={0} scale={scale} frames={bg ? [] : place.frames} plain={!!bg}
             items={kinds.flatMap((kd) => shownTexts[kd].map((v, i) => ({ k: kd, i, v })))} adj={adj} onAdj={setText} />
         </div>
@@ -1137,7 +1140,7 @@ function ReportSettings({ fail, setMsg }) {
     <>
       <section className="panel rp-add">
         <h2>Lisan ud Dawat font</h2>
-        <p className="field-hint">The font used for everything written in Lisan ud Dawat / Arabic in the reports: Jamaat and Jamiat names, title, date and descriptions. Media's typing boxes on Choose photos use it too, so text looks as it will print. English is written in Helvetica.</p>
+        <p className="field-hint">The font used for everything written in Lisan ud Dawat in the reports: Jamaat and Jamiat names, categories, title, date and descriptions. Media's typing boxes on Choose photos use it too, so text looks as it will print. English is written in Helvetica.</p>
         <div className="rp-font-now">
           <div>
             <b>{s.font.name}</b> {s.font.custom ? <span className="pill good">Uploaded</span> : <span className="pill na">Built-in</span>}
@@ -1152,7 +1155,7 @@ function ReportSettings({ fail, setMsg }) {
           </label>
           {s.font.custom && <button type="button" className="btn btn-ghost" disabled={!!busy} onClick={reset}>{busy === "reset" ? "Changing…" : "Use built-in font (Al-Kanz)"}</button>}
         </div>
-        <p className="field-hint">A .ttf or .otf file with Arabic letters, up to {s.maxFontMb} MB. Text already typed for the old font may need typing again if the new font doesn't have the same letters (the report then shows the English name instead).</p>
+        <p className="field-hint">A .ttf or .otf file with the Lisan ud Dawat letters, up to {s.maxFontMb} MB. Text already typed for the old font may need typing again if the new font doesn't have the same letters (the report then shows the English name instead).</p>
       </section>
 
       <section className="panel rp-add">
@@ -1165,7 +1168,48 @@ function ReportSettings({ fail, setMsg }) {
         </div>
         {s.updatedBy && <p className="field-hint">Last changed {s.updatedAt ? fmtAt(s.updatedAt) : ""} by {s.updatedBy}.</p>}
       </section>
+
+      <CategoryNames fail={fail} setMsg={setMsg} />
     </>
+  );
+}
+
+// The activity categories' names in Lisan ud Dawat: printed where a format has the word Category.
+function CategoryNames({ fail, setMsg }) {
+  const [list, setList] = useState(null); // as saved
+  const [names, setNames] = useState([]); // as typed, in the same order
+  const [busy, setBusy] = useState(false);
+  const failRef = useRef(fail);
+  failRef.current = fail;
+  const show = (r) => { setList(r.categories); setNames(r.categories.map((c) => c.nameAr)); };
+  useEffect(() => { reportCategoryNames().then(show).catch((e) => failRef.current(e)); }, []);
+  if (!list || !list.length) return null;
+
+  const dirty = list.some((c, i) => names[i].trim() !== c.nameAr);
+  const save = async (e) => {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      show(await reportCategoryNamesSave(list.map((c, i) => ({ id: c.id, nameAr: names[i] }))));
+      setMsg({ type: "ok", text: "Category names saved. Reports made from now on use them." });
+    } catch (err) { fail(err); } finally { setBusy(false); }
+  };
+  return (
+    <section className="panel rp-add">
+      <h2>Category names in Lisan ud Dawat</h2>
+      <p className="field-hint">Printed in the reports where the format has the word <b>Category</b>. Empty = the English name is printed. Everywhere else in the portal the categories keep their English names.</p>
+      <form onSubmit={save}>
+        <div className="rp-cat-names">
+          {list.map((c, i) => (
+            <label key={c.id} className="field"><span className="field-label">{c.name}</span>
+              <input className="input kanz-input" dir="rtl" lang="ar" maxLength={60} value={names[i]} disabled={busy} aria-label={`${c.name} in Lisan ud Dawat`}
+                onChange={(e) => setNames((v) => v.map((x, n) => (n === i ? e.target.value : x)))} />
+            </label>
+          ))}
+        </div>
+        <button type="submit" className="btn btn-primary" disabled={!dirty || busy}>{busy ? "Saving…" : "Save"}</button>
+      </form>
+    </section>
   );
 }
 
@@ -1192,12 +1236,14 @@ function Formats({ formats, reload, maxMb, fail, setMsg }) {
       <section className="panel rp-help">
         <h2>How to make a format</h2>
         <ol>
-          <li>Design <b>one page</b> (Canva, Word, …): borders, background, title — everything that stays the same.</li>
+          <li>Design <b>one page</b> (Canva, Word, …): borders, background, title — everything that stays the same. It is repeated to make the report.</li>
           <li>Draw a box where each photo goes and type the word <b>Image</b> inside it.</li>
           <li>Type <b>Jamaat</b> where a Jamaat's name goes and <b>Jamiat</b> where its Jamiat's name goes (on their own, nothing else in that text). <b>{"{{Jamaat}}"}</b> also works. Words in capitals (JAMAAT) are treated as labels and stay.</li>
           <li>Each <b>Jamaat</b> word is one Jamaat on the page: 3 rows with Jamaat = 3 Jamaats a page. The Image boxes next to it are its photos.</li>
-          <li>Optional: type <b>Category</b> where the category of the photos goes (the category of the activity each photo was uploaded for, e.g. Tibb). One <b>Category</b> under each Image box = each photo's own category; one for the Jamaat = the categories of all its photos (“Tibb, Riyadah”).</li>
+          <li>Optional: type <b>Category</b> where the category of the photos goes (the category of the activity each photo was uploaded for, e.g. Tibb). One <b>Category</b> under each Image box = each photo's own category; one for the Jamaat = the categories of all its photos (“Tibb, Riyadah”). It is printed in Lisan ud Dawat once the categories' names are typed on <b>Report settings</b>.</li>
           <li>Optional: type <b>Title</b> and <b>Date</b> where the report's title and date go (Media types them on Choose photos, in Lisan ud Dawat or English), and draw a box with the word <b>Description</b> inside it next to each Jamaat for its description (it is written inside that box, on as many lines as needed).</li>
+          <li>Optional: to center the lines of a description in its box, type <b>{"{{Description centered}}"}</b> instead of Description.</li>
+          <li>Optional: for a different end of the report (e.g. a closing line after the last Jamaat), add more pages to the PDF: the first page is the full one, and each page after it is the same design with fewer Jamaats (e.g. 3, 2 and 1) at the same places. The report's last page uses the one with as many Jamaats as are left.</li>
           <li>Save it as a PDF (text must stay text, not a picture) and upload it. Then check it with <b>Sample PDF</b>.</li>
         </ol>
         <p className="field-hint">Each photo fills its box, like a frame in Canva: a photo of a different shape is cut to fit (from its centre; which part shows can be changed when generating, in Arrange photos). The photo takes the shape of its box (rounded corners too) and sits inside its border, so the box's border and background stay around it. If a Jamaat has fewer photos than boxes, its photos are centred (each with its box) and the empty boxes are removed.</p>
@@ -1209,7 +1255,7 @@ function Formats({ formats, reload, maxMb, fail, setMsg }) {
           <label className="field rp-field"><span className="field-label">Name</span>
             <input className="input" maxLength={120} value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Monthly photo report" />
           </label>
-          <label className="field rp-field"><span className="field-label">PDF (one page, up to {maxMb} MB)</span>
+          <label className="field rp-field"><span className="field-label">PDF (up to {maxMb} MB)</span>
             <input ref={fileRef} className="input" type="file" accept="application/pdf,.pdf" onChange={(e) => setFile(e.target.files[0] || null)} />
           </label>
           <button type="button" className="btn btn-primary rp-go" disabled={!name.trim() || !file || progress !== null} onClick={add}>
