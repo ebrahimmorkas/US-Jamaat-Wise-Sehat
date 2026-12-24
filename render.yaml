@@ -21,7 +21,7 @@ services:
       # Live updates (Socket.IO): browsers connect straight to this server,
       # because Vercel can't forward live connections.
       - key: REALTIME_PUBLIC_URL
-        value: https://us-jamaat-wise-sehat-api.onrender.com
+        value: https://us-jamaat-wise-sehat-2ol2.onrender.com
       # Sign-in: two random secrets (Render generates them).
       - key: JWT_ACCESS_SECRET
         generateValue: true
